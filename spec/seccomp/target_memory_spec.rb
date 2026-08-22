@@ -33,7 +33,9 @@ RSpec.describe Seccomp::Notify::TargetMemory do
     memory = described_class.allocate
     bytes = [Socket::AF_UNIX].pack("S<") + "\0demo\0\0"
     allow(memory).to receive(:read).and_return(bytes)
-    expect(memory.read_sockaddr(0, bytes.bytesize).unix_path).to eq("\0demo")
+    expect(Addrinfo).to receive(:unix).with("\0demo\0\0").and_return(:address)
+
+    expect(memory.read_sockaddr(0, bytes.bytesize)).to eq(:address)
   end
 
   it "preserves an IPv6 scope id" do

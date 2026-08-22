@@ -2,7 +2,8 @@
 
 RSpec.describe Seccomp::Notify::Ioctl do
   let(:fixture) do
-    File.readlines(File.expand_path("../fixtures/kernel_constants_x86_64.txt", __dir__), chomp: true)
+    architecture = Seccomp::Notify::Libc.architecture
+    File.readlines(File.expand_path("../fixtures/kernel_constants_#{architecture}.txt", __dir__), chomp: true)
       .to_h { |line| key, value = line.split("="); [key, Integer(value)] }
   end
 
@@ -28,5 +29,9 @@ RSpec.describe Seccomp::Notify::Ioctl do
     data = fixture.fetch("off_notif_data")
     expect(binary.byteslice(data, 4).unpack1("l<")).to eq(4)
     expect(binary.byteslice(data + fixture.fetch("off_data_args"), 8).unpack1("Q<")).to eq(7)
+  end
+
+  it "matches the architecture seccomp syscall number" do
+    expect(Seccomp::Notify::Constants::SYS_SECCOMP.fetch(Seccomp::Notify::Libc.architecture)).to eq(fixture.fetch("SYS_seccomp"))
   end
 end

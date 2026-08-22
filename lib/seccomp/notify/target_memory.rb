@@ -59,7 +59,7 @@ module Seccomp
           Addrinfo.tcp(address, bytes.byteslice(2, 2).unpack1("n"))
         when Socket::AF_UNIX
           raw_path = bytes.byteslice(2..).to_s
-          path = raw_path.start_with?("\0") ? raw_path.sub(/\0+\z/, "") : raw_path.split("\0", 2).first
+          path = raw_path.start_with?("\0") ? raw_path : raw_path.split("\0", 2).first
           Addrinfo.unix(path)
         else
           raise MemoryReadError, "unsupported sockaddr family #{bytes.unpack1("S<")}"

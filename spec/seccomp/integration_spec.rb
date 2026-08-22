@@ -1,11 +1,27 @@
 # frozen_string_literal: true
 
 RSpec.describe "seccomp user notification", linux: true do
+  def openat(path)
+    function = Fiddle::Function.new(Fiddle.dlopen(nil)["openat"],
+                                    [Fiddle::TYPE_INT, Fiddle::TYPE_VOIDP, Fiddle::TYPE_INT], Fiddle::TYPE_INT)
+    fd = function.call(-100, path, 0)
+    raise SystemCallError.new("openat", Fiddle.last_error) if fd.negative?
+
+    io = IO.for_fd(fd)
+    return io unless block_given?
+
+    begin
+      yield io
+    ensure
+      io.close
+    end
+  end
+
   it "returns a kernel errno from a supervisor handler" do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
       reader.close
-      File.open("/dev/null")
+      openat("/dev/null")
       writer.write("opened")
     rescue Errno::EACCES
       writer.write("denied")
@@ -26,7 +42,7 @@ RSpec.describe "seccomp user notification", linux: true do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
       reader.close
-      File.open("/dev/null")
+      openat("/dev/null")
       writer.write("opened")
     rescue Errno::EPERM
       writer.write("denied")
@@ -48,7 +64,7 @@ RSpec.describe "seccomp user notification", linux: true do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
       reader.close
-      File.open("/dev/null") { writer.write("opened") }
+      openat("/dev/null") { writer.write("opened") }
       writer.close
     end
     writer.close
@@ -65,7 +81,7 @@ RSpec.describe "seccomp user notification", linux: true do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
       reader.close
-      File.open("/dev/urandom") { |file| writer.write(file.read(13)) }
+      openat("/dev/urandom") { |file| writer.write(file.read(13)) }
       writer.close
     end
     writer.close
@@ -84,7 +100,7 @@ RSpec.describe "seccomp user notification", linux: true do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }, concurrency: 2) do
       reader.close
-      threads = Array.new(2) { Thread.new { File.open("/dev/null") { writer.write("x") } } }
+      threads = Array.new(2) { Thread.new { openat("/dev/null") { writer.write("x") } } }
       threads.each(&:join)
       writer.close
     end
@@ -108,7 +124,7 @@ RSpec.describe "seccomp user notification", linux: true do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }, timeout: 0.05) do
       reader.close
-      File.open("/dev/null")
+      openat("/dev/null")
       writer.write("opened")
     rescue Errno::EPERM
       writer.write("timed-out")
@@ -154,7 +170,7 @@ RSpec.describe "seccomp user notification", linux: true do
       features: fallback_features
     ) do
       reader.close
-      File.open("/dev/urandom") { |file| writer.write(file.read(13)) }
+      openat("/dev/urandom") { |file| writer.write(file.read(13)) }
       writer.close
     end
     writer.close
@@ -170,7 +186,7 @@ RSpec.describe "seccomp user notification", linux: true do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
       reader.close
-      File.open("/dev/null")
+      openat("/dev/null")
       writer.write("opened")
     rescue Errno::EPERM
       writer.write("denied")
@@ -187,7 +203,7 @@ RSpec.describe "seccomp user notification", linux: true do
   end
 
   it "handles a target dying before its response" do
-    supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) { File.open("/dev/null") }
+    supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) { openat("/dev/null") }
     supervisor.on(:openat) do |request|
       Process.kill("KILL", request.tid)
       sleep(0.01)
@@ -196,6 +212,38 @@ RSpec.describe "seccomp user notification", linux: true do
     status = supervisor.run
     expect(status).to be_signaled
     expect(status.termsig).to eq(Signal.list.fetch("KILL"))
+  end
+
+  it "kills the process when a non-leader thread triggers the notification" do
+    supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
+      Thread.new { openat("/dev/null") }.join
+    end
+    issuing_tid = nil
+    supervisor.on(:openat) { |request| issuing_tid = request.tid; request.kill! }
+
+    status = Timeout.timeout(3) { supervisor.run }
+    expect(issuing_tid).not_to eq(supervisor.target_pid)
+    expect(status).to be_signaled
+    expect(status.termsig).to eq(Signal.list.fetch("KILL"))
+  end
+
+  it "handles target death between non-atomic ADDFD and its response" do
+    skip "ADDFD unavailable" unless Seccomp::Notify.features[:addfd]
+
+    fallback_features = Seccomp::Notify.features.merge(addfd_send: false)
+    supervisor = Seccomp::Notify.spawn(
+      Seccomp::Notify::Policy.new { notify :openat },
+      features: fallback_features
+    ) { openat("/dev/urandom") }
+    allow(Seccomp::Notify::Ioctl).to receive(:call).and_wrap_original do |original, io, command, buffer|
+      result = original.call(io, command, buffer)
+      Process.kill("KILL", supervisor.target_pid) if command == Seccomp::Notify::Ioctl::NOTIF_ADDFD
+      result
+    end
+    fixture = File.expand_path("../fixtures/urandom.bin", __dir__)
+    supervisor.on(:openat) { |request| File.open(fixture) { |file| request.add_fd!(file) } }
+
+    expect(Timeout.timeout(3) { supervisor.run }).to be_signaled
   end
 
   it "stops promptly even while the target is still running" do
@@ -232,5 +280,29 @@ RSpec.describe "seccomp user notification", linux: true do
     listener&.close unless listener&.closed?
     Process.kill("KILL", pid) rescue nil
     Process.waitpid(pid) rescue nil
+  end
+
+  it "keeps supervising descendants after the direct child exits" do
+    reader, writer = IO.pipe
+    supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
+      reader.close
+      fork do
+        sleep(0.1)
+        openat("/dev/null")
+        writer.write("opened")
+      rescue Errno::EACCES
+        writer.write("denied")
+      ensure
+        writer.close
+      end
+      writer.close
+    end
+    writer.close
+    supervisor.on(:openat) { |request| request.error!(Errno::EACCES) }
+
+    expect(Timeout.timeout(3) { supervisor.run }).to be_success
+    expect(reader.read).to eq("denied")
+  ensure
+    reader&.close
   end
 end

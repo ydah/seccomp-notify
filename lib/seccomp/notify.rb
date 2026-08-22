@@ -83,7 +83,7 @@ module Seccomp
         health_reader.close
         listener = FdPassing.recv_fd(parent_socket, timeout: recv_timeout)
         parent_socket.close
-        Supervisor.new(listener, target_pid: pid, health_writer:, **supervisor_options)
+        Supervisor.new(listener, target_pid: pid, target_child: true, health_writer:, **supervisor_options)
       rescue StandardError
         listener&.close unless listener&.closed?
         parent_socket&.close unless parent_socket&.closed?
@@ -103,7 +103,8 @@ module Seccomp
         raise ArgumentError, "supervisor: :spawn does not support Ruby handler blocks" if supervisor == :spawn && configure
 
         program, install_flags = prepare_supervision(policy, options)
-        raise NotSupportedError, "supervise_self requires CONTINUE when no handler block is given" if !configure && !features[:continue]
+        selected_features = options.fetch(:features, features)
+        raise NotSupportedError, "supervise_self requires CONTINUE when no handler block is given" if !configure && !selected_features[:continue]
 
         parent_socket, supervisor_socket = UNIXSocket.pair
         health_reader, health_writer = IO.pipe
@@ -144,7 +145,7 @@ module Seccomp
           Process.setsid
           listener = FdPassing.recv_fd(socket)
           socket.close
-          instance = Supervisor.new(listener, target_pid:, health_writer:, **options)
+          instance = Supervisor.new(listener, target_pid:, target_child: false, health_writer:, **options)
           configure ? configure.call(instance) : instance.on_unknown { |request| request.continue! }
           instance.run
           exit! 0
@@ -179,7 +180,8 @@ module Seccomp
         sizes = notif_sizes
         raise NotSupportedError, "unsupported kernel notification sizes: #{sizes.inspect}" unless sizes == Supervisor::EXPECTED_SIZES
 
-        optional_flags = features[:wait_killable_recv] ? Constants::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV : 0
+        selected_features = options.fetch(:features, features)
+        optional_flags = selected_features[:wait_killable_recv] ? Constants::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV : 0
         [BPF::Builder.new(policy).build, policy.flags | optional_flags]
       end
 

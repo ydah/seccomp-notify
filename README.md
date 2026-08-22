@@ -35,22 +35,25 @@ The recommended shape keeps the unfiltered supervisor in the parent and installs
 ```ruby
 require "seccomp/notify"
 
+open_syscalls = RUBY_PLATFORM.include?("x86_64") ? %i[open openat] : %i[openat]
 policy = Seccomp::Notify::Policy.new do
-  notify :openat, :connect
+  notify(*open_syscalls, :connect)
 end
 
 supervisor = Seccomp::Notify.spawn(policy) do
   exec("bundle", "install")
 end
 
-supervisor.on(:openat) do |request|
-  path = request.read_string(request.args[1])
+open_handler = proc do |request|
+  path_argument = request.syscall == :open ? 0 : 1
+  path = request.read_string(request.args[path_argument])
   if path == "/etc/shadow"
     request.error!(Errno::EACCES)
   else
     request.continue!(unsafe: true)
   end
 end
+open_syscalls.each { |syscall| supervisor.on(syscall, &open_handler) }
 
 supervisor.on(:connect) { |request| request.error!(Errno::ENETUNREACH) }
 status = supervisor.run

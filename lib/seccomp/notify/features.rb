@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "timeout"
+
 module Seccomp
   module Notify
     module Features
@@ -56,10 +58,10 @@ module Seccomp
         child.close
         listener = FdPassing.recv_fd(parent, timeout: 2)
         listener.close
-        _pid, status = Process.waitpid2(pid)
+        status = wait_for_probe(pid)
         status.success?
       rescue EOFError, Timeout::Error
-        Process.waitpid(pid) rescue nil
+        terminate_probe(pid)
         false
       ensure
         parent&.close unless parent&.closed?
@@ -81,15 +83,23 @@ module Seccomp
         request = "\0" * Structs::NOTIF_SIZE
         Ioctl.call(listener, Ioctl::NOTIF_RECV, request)
         yield listener, request
-        _pid, status = Process.waitpid2(pid)
+        status = wait_for_probe(pid)
         status.success?
       rescue SystemCallError, EOFError, Timeout::Error
-        Process.kill("KILL", pid) rescue nil
-        Process.waitpid(pid) rescue nil
+        terminate_probe(pid)
         false
       ensure
         listener&.close unless listener&.closed?
         parent&.close unless parent&.closed?
+      end
+
+      def wait_for_probe(pid)
+        Timeout.timeout(2) { Process.waitpid2(pid).last }
+      end
+
+      def terminate_probe(pid)
+        Process.kill("KILL", pid) rescue nil
+        Process.waitpid(pid) rescue nil
       end
     end
   end

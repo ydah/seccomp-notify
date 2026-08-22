@@ -58,4 +58,13 @@ RSpec.describe "self supervision", linux: true do
     expect(status).to be_success
     expect(result).to eq("dead")
   end
+
+  it "honors a forced CONTINUE disable before installing the filter" do
+    disabled = Seccomp::Notify.features.merge(continue: false)
+    policy = Seccomp::Notify::Policy.new { notify :getppid }
+
+    expect do
+      Seccomp::Notify.supervise_self(policy, supervisor: :spawn, features: disabled)
+    end.to raise_error(Seccomp::Notify::NotSupportedError, /CONTINUE/)
+  end
 end

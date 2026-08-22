@@ -1,0 +1,11 @@
+NOTIF_RECV=3226476800
+NOTIF_SEND=3222806785
+ID_VALID=1074274562
+ADDFD=1075323139
+sizeof_notif=80
+sizeof_resp=24
+sizeof_addfd=24
+off_notif_pid=8
+off_notif_data=16
+off_data_args=16
+SYS_seccomp=277

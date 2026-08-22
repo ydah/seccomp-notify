@@ -10,6 +10,6 @@ options = Marshal.load([ARGV.fetch(2)].pack("H*")) # rubocop:disable Security/Ma
 health_writer = IO.for_fd(Integer(ARGV.fetch(3)))
 listener = Seccomp::Notify::FdPassing.recv_fd(socket)
 socket.close
-supervisor = Seccomp::Notify::Supervisor.new(listener, target_pid:, health_writer:, **options)
+supervisor = Seccomp::Notify::Supervisor.new(listener, target_pid:, target_child: false, health_writer:, **options)
 supervisor.on_unknown { |request| request.continue! }
 supervisor.run

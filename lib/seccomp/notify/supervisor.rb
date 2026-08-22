@@ -22,6 +22,9 @@ module Seccomp
         if options[:timeout] && !valid_duration?(options[:timeout], allow_zero: false)
           raise ArgumentError, "timeout must be positive"
         end
+        if options.key?(:features) && !options[:features].is_a?(Hash)
+          raise ArgumentError, "features must be a hash"
+        end
         return unless options.key?(:default_errno)
 
         Constants.errno_number(options[:default_errno])
@@ -31,12 +34,13 @@ module Seccomp
         value.is_a?(Numeric) && value.real? && value.finite? && (allow_zero ? !value.negative? : value.positive?)
       end
 
-      def initialize(listener, target_pid: nil, poll_interval: 0.1, default_errno: Errno::EPERM,
+      def initialize(listener, target_pid: nil, target_child: nil, poll_interval: 0.1, default_errno: Errno::EPERM,
         timeout: nil, concurrency: 1, features: Notify.features, health_writer: nil)
         self.class.validate_options!(poll_interval:, default_errno:, timeout:, concurrency:, features:)
 
         @listener = listener
         @target_pid = target_pid
+        @target_child = target_child
         @poll_interval = poll_interval
         @default_errno = default_errno
         @timeout = timeout
@@ -53,6 +57,7 @@ module Seccomp
         @memory_cache_mutex = Mutex.new
         @receive_mutex = Mutex.new
         @stop = false
+        @listener_closed = false
       end
 
       # Registers a handler for a notified syscall.
@@ -92,6 +97,7 @@ module Seccomp
       def run
         workers = Array.new(@concurrency) { Thread.new { event_loop } }
         status = wait_for_target
+        wait_until_listener_closes if @target_pid && !@stop
         @stop = true
         workers.each(&:join)
         status
@@ -119,6 +125,8 @@ module Seccomp
           sleep(@poll_interval)
         end
       rescue Errno::ECHILD
+        return if @target_child
+
         wait_for_non_child
       end
 
@@ -134,11 +142,11 @@ module Seccomp
       end
 
       def wait_until_listener_closes
-        sleep(@poll_interval) until @stop
+        sleep(@poll_interval) until @stop || @listener_closed
       end
 
       def event_loop
-        process_one until @stop
+        process_one until @stop || @listener_closed
       rescue IOError, Errno::EBADF, Errno::ENOTCONN
         @stop = true
       rescue StandardError => error
@@ -154,7 +162,7 @@ module Seccomp
       rescue Errno::EINTR
         retry
       rescue Errno::ENOENT
-        @stop = true if !@target_pid && Libc.poll_hup?(@listener.fileno)
+        @listener_closed = true if Libc.poll_hup?(@listener.fileno)
         nil
       end
 
