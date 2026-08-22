@@ -24,6 +24,14 @@ RSpec.describe Seccomp::Notify::Supervisor do
     expect(supervisor.send(:wait_for_target)).to be_nil
   end
 
+  it "recognizes a non-child target that is waiting to be reaped" do
+    supervisor = described_class.allocate
+    supervisor.instance_variable_set(:@target_pid, 123)
+    allow(File).to receive(:read).with("/proc/123/stat").and_return("123 (ruby worker) Z 1 2 3")
+
+    expect(supervisor.send(:target_zombie?)).to be(true)
+  end
+
   it "honors a forced WAIT_KILLABLE_RECV disable", linux: true do
     features = Seccomp::Notify.features.merge(wait_killable_recv: false)
     policy = Seccomp::Notify::Policy.new

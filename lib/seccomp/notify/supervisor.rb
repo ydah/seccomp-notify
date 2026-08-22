@@ -133,12 +133,19 @@ module Seccomp
       def wait_for_non_child
         loop do
           return if @stop
+          return if target_zombie?
 
           Process.kill(0, @target_pid)
           sleep(@poll_interval)
         end
       rescue Errno::ESRCH
         nil
+      end
+
+      def target_zombie?
+        File.read("/proc/#{@target_pid}/stat").match?(/\A\d+ \(.*\) [ZX] /)
+      rescue Errno::ENOENT
+        true
       end
 
       def wait_until_listener_closes

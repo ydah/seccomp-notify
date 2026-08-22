@@ -35,6 +35,7 @@ module Seccomp
       SYS_SECCOMP = {x86_64: 317, aarch64: 277}.freeze
 
       PR_SET_NO_NEW_PRIVS = 38
+      PR_SET_PTRACER = 0x5961_6d61
       BPF_LD_W_ABS = 0x20
       BPF_JMP_JA = 0x05
       BPF_JMP_JEQ_K = 0x15
