@@ -69,8 +69,9 @@ module Seccomp
           parent_socket.close
           health_writer.close
           keep_health_reader(health_reader)
-          listener = Filter.install!(program, flags: install_flags)
-          FdPassing.send_fd(child_socket, listener)
+          listener_fd = Filter.install!(program, flags: install_flags, raw: true)
+          FdPassing.send_fd(child_socket, listener_fd)
+          listener = IO.for_fd(listener_fd, "r")
           child_socket.close
           listener.close
           target.call
@@ -119,8 +120,9 @@ module Seccomp
         supervisor_socket.close
         health_writer.close
         keep_health_reader(health_reader)
-        listener = Filter.install!(program, flags: install_flags)
-        FdPassing.send_fd(parent_socket, listener)
+        listener_fd = Filter.install!(program, flags: install_flags, raw: true)
+        FdPassing.send_fd(parent_socket, listener_fd)
+        listener = IO.for_fd(listener_fd, "r")
         listener.close
         parent_socket.close
         Process.detach(supervisor_pid)
