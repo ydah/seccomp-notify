@@ -29,21 +29,34 @@ module Seccomp
         @stop = false
       end
 
+      # Registers a handler for a notified syscall.
+      # @param syscall [Symbol]
+      # @yieldparam request [Request]
+      # @return [Supervisor]
       def on(syscall, &handler)
         @handlers[syscall.to_sym] = handler
         self
       end
 
+      # Registers the fallback handler for unregistered syscalls.
+      # @yieldparam request [Request]
+      # @return [Supervisor]
       def on_unknown(&handler)
         @unknown_handler = handler
         self
       end
 
+      # Registers an exception callback.
+      # @yieldparam error [Exception]
+      # @yieldparam request [Request]
+      # @return [Supervisor]
       def on_error(&handler)
         @error_handler = handler
         self
       end
 
+      # Runs until the target exits and returns its process status when available.
+      # @return [Process::Status, nil]
       def run
         workers = Array.new(@concurrency) { Thread.new { event_loop } }
         status = wait_for_target
@@ -111,7 +124,11 @@ module Seccomp
         handler = @handlers.fetch(request.syscall, @unknown_handler)
         @timeout ? Timeout.timeout(@timeout) { handler.call(request) } : handler.call(request)
       rescue StandardError => error
-        @error_handler.call(error, request)
+        begin
+          @error_handler.call(error, request)
+        rescue Exception => callback_error # rubocop:disable Lint/RescueException
+          warn("seccomp-notify error callback failed: #{callback_error.message}")
+        end
       ensure
         request&.error!(@default_errno) unless request&.responded?
       end

@@ -32,10 +32,14 @@ module Seccomp
         Features.supported?
       end
 
+      # Detects optional kernel capabilities with isolated child probes.
+      # @return [Hash<Symbol, Boolean>]
       def features
         @features ||= Features.detect
       end
 
+      # Returns kernel-defined notification structure sizes.
+      # @return [Hash<Symbol, Integer>]
       def notif_sizes
         @notif_sizes ||= Libc.notif_sizes
       end
@@ -48,6 +52,10 @@ module Seccomp
         reader ? IO.select([reader], nil, nil, 0).nil? : nil
       end
 
+      # Starts a filtered child and returns its unfiltered parent supervisor.
+      # @param policy [Policy]
+      # @yield runs in the filtered child
+      # @return [Supervisor]
       def spawn(policy, recv_timeout: 10, **supervisor_options, &target)
         raise ArgumentError, "target block is required" unless target
 
@@ -82,6 +90,10 @@ module Seccomp
         raise
       end
 
+      # Installs a filter in the caller and starts a detached supervisor child.
+      # @param policy [Policy]
+      # @param supervisor [Symbol] :spawn or :fork
+      # @return [Integer] supervisor process id
       def supervise_self(policy, supervisor: :spawn, **options, &configure)
         parent_socket, supervisor_socket = UNIXSocket.pair
         health_reader, health_writer = IO.pipe

@@ -16,18 +16,32 @@ module Seccomp
         @flags = flags
         @notifications = []
         @denials = {}
-        deny(:io_uring_setup, errno: Errno::ENOSYS) if deny_io_uring
+        deny_io_uring! if deny_io_uring
         instance_eval(&block) if block
         validate!
       end
 
+      # Marks syscalls for supervisor notification.
+      # @param names [Array<Symbol>]
+      # @return [void]
       def notify(*names)
         @notifications.concat(names.map(&:to_sym))
       end
 
+      # Rejects syscalls in the kernel without notifying the supervisor.
+      # @param names [Array<Symbol>]
+      # @param errno [Class, Integer] an Errno class or numeric errno
+      # @return [void]
       def deny(*names, errno: Errno::EPERM)
         number = errno.respond_to?(:const_get) ? errno::Errno : Integer(errno)
         names.each { |name| @denials[name.to_sym] = number }
+      end
+
+      # Denies io_uring setup so submitted I/O cannot bypass seccomp.
+      #
+      # @return [void]
+      def deny_io_uring!
+        deny(:io_uring_setup, errno: Errno::ENOSYS)
       end
 
       def flags
@@ -35,6 +49,7 @@ module Seccomp
       end
 
       def decisions(arch)
+        validate!
         notified = @notifications.to_h { |name| [Syscalls.number(name, arch), Constants::SECCOMP_RET_USER_NOTIF] }
         denied = @denials.to_h { |name, errno| [Syscalls.number(name, arch), Constants::SECCOMP_RET_ERRNO | errno] }
         notified.merge(denied)

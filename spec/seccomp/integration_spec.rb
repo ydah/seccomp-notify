@@ -13,9 +13,33 @@ RSpec.describe "seccomp user notification", linux: true do
       writer.close
     end
     writer.close
-    supervisor.on(:openat) { |request| request.error!(Errno::EACCES) }
+    path = nil
+    supervisor.on(:openat) { |request| path = request.read_string(request.args[1]); request.error!(Errno::EACCES) }
     expect(supervisor.run).to be_success
     expect(reader.read).to eq("denied")
+    expect(path).to eq("/dev/null")
+  ensure
+    reader&.close
+  end
+
+  it "returns the default errno when a handler raises" do
+    reader, writer = IO.pipe
+    supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do
+      reader.close
+      File.open("/dev/null")
+      writer.write("opened")
+    rescue Errno::EPERM
+      writer.write("denied")
+    ensure
+      writer.close
+    end
+    writer.close
+    errors = []
+    supervisor.on(:openat) { raise "handler failure" }
+    supervisor.on_error { |error, _request| errors << error.message }
+    expect(supervisor.run).to be_success
+    expect(reader.read).to eq("denied")
+    expect(errors).to eq(["handler failure"])
   ensure
     reader&.close
   end

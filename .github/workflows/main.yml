@@ -8,12 +8,19 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
-    name: Ruby ${{ matrix.ruby }}
+    runs-on: ${{ matrix.platform.runner }}
+    name: Ruby ${{ matrix.ruby }} on ${{ matrix.platform.arch }}
     strategy:
+      fail-fast: false
       matrix:
         ruby:
+          - '3.1'
           - '4.0'
+        platform:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,3 +32,10 @@ jobs:
           bundler-cache: true
       - name: Run the default task
         run: bundle exec rake
+      - name: Run the C reference probe
+        run: |
+          cc -o /tmp/notify_min spike/notify_min.c
+          /tmp/notify_min
+          /tmp/notify_min continue
+          cc -o /tmp/dump_constants spec/support/dump_constants.c
+          /tmp/dump_constants

@@ -57,34 +57,49 @@ module Seccomp
         false
       end
 
+      # Reads bytes from target memory and revalidates the notification afterward.
+      # @return [String]
       def read(address, length)
         @memory.read(address, length)
       end
 
+      # Reads a NUL-terminated string from target memory.
+      # @return [String]
       def read_string(address, max: 4096)
         @memory.read_string(address, max:)
       end
       alias_method :read_cstring, :read_string
 
+      # Decodes an AF_INET, AF_INET6, or AF_UNIX socket address.
+      # @return [Addrinfo]
       def read_sockaddr(address, length)
         @memory.read_sockaddr(address, length)
       end
 
+      # Emulates a successful syscall return.
+      # @return [void]
       def allow!(value = 0)
         respond!(value:, error: 0, flags: 0)
       end
 
+      # Emulates a failed syscall return.
+      # @return [void]
       def error!(error = Errno::EPERM)
         errno = error.respond_to?(:const_get) ? error::Errno : Integer(error)
         respond!(value: 0, error: -errno, flags: 0)
       end
 
+      # Lets the kernel execute the original syscall.
+      # @param unsafe [Boolean] acknowledges pointer-read TOCTOU risk
+      # @return [void]
       def continue!(unsafe: false)
         raise NotSupportedError, "SECCOMP_USER_NOTIF_FLAG_CONTINUE is unavailable" unless @features[:continue]
         warn("seccomp-notify: continuing after reading target memory is subject to TOCTOU; pass unsafe: true to acknowledge") if @pointer_read && !unsafe
         respond!(value: 0, error: 0, flags: Constants::SECCOMP_USER_NOTIF_FLAG_CONTINUE)
       end
 
+      # Injects an open file descriptor into the target.
+      # @return [Integer] the target file descriptor number
       def add_fd!(io, flags: 0, newfd: 0, newfd_flags: 0)
         raise NotSupportedError, "SECCOMP_IOCTL_NOTIF_ADDFD is unavailable" unless @features[:addfd]
         ensure_unresponded!

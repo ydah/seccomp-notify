@@ -50,4 +50,10 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
       expect(execute(program, arch: C::AUDIT_ARCH_X86_64, number:)).to eq(C::SECCOMP_RET_USER_NOTIF)
     end
   end
+
+  it "rejects sendmsg even when added after policy construction" do
+    policy = Seccomp::Notify::Policy.new
+    policy.notify(:sendmsg)
+    expect { described_class.new(policy).build }.to raise_error(Seccomp::Notify::InvalidPolicyError)
+  end
 end
