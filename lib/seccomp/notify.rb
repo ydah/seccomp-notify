@@ -40,13 +40,25 @@ module Seccomp
         @notif_sizes ||= Libc.notif_sizes
       end
 
+      # Returns whether the supervisor-side health pipe is still open.
+      #
+      # @return [Boolean, nil] nil when the process was not started by this gem
+      def supervisor_alive?
+        reader = supervisor_health_reader
+        reader ? IO.select([reader], nil, nil, 0).nil? : nil
+      end
+
       def spawn(policy, recv_timeout: 10, **supervisor_options, &target)
         raise ArgumentError, "target block is required" unless target
 
         parent_socket, child_socket = UNIXSocket.pair
+        health_reader, health_writer = IO.pipe
+        install_flags = policy.flags | optional_filter_flags
         pid = fork do
           parent_socket.close
-          listener = Filter.install!(BPF::Builder.new(policy).build, flags: policy.flags)
+          health_writer.close
+          keep_health_reader(health_reader)
+          listener = Filter.install!(BPF::Builder.new(policy).build, flags: install_flags)
           FdPassing.send_fd(child_socket, listener)
           child_socket.close
           listener.close
@@ -57,31 +69,37 @@ module Seccomp
           exit! 127
         end
         child_socket.close
+        health_reader.close
         listener = FdPassing.recv_fd(parent_socket, timeout: recv_timeout)
         parent_socket.close
-        Supervisor.new(listener, target_pid: pid, **supervisor_options)
+        Supervisor.new(listener, target_pid: pid, health_writer:, **supervisor_options)
       rescue StandardError
         parent_socket&.close unless parent_socket&.closed?
         child_socket&.close unless child_socket&.closed?
+        health_reader&.close unless health_reader&.closed?
+        health_writer&.close unless health_writer&.closed?
         Process.waitpid(pid) if pid
         raise
       end
 
       def supervise_self(policy, supervisor: :spawn, **options, &configure)
         parent_socket, supervisor_socket = UNIXSocket.pair
+        health_reader, health_writer = IO.pipe
         target_pid = Process.pid
         supervisor_pid = case supervisor
         when :fork
-          fork_supervisor(supervisor_socket, parent_socket, target_pid, options, configure)
+          fork_supervisor(supervisor_socket, parent_socket, health_reader, health_writer, target_pid, options, configure)
         when :spawn
           raise ArgumentError, "supervisor: :spawn does not support Ruby handler blocks" if configure
-          spawn_supervisor(supervisor_socket, parent_socket, target_pid, options)
+          spawn_supervisor(supervisor_socket, parent_socket, health_writer, target_pid, options)
         else
           raise ArgumentError, "supervisor must be :spawn or :fork"
         end
 
         supervisor_socket.close
-        listener = Filter.install!(BPF::Builder.new(policy).build, flags: policy.flags)
+        health_writer.close
+        keep_health_reader(health_reader)
+        listener = Filter.install!(BPF::Builder.new(policy).build, flags: policy.flags | optional_filter_flags)
         FdPassing.send_fd(parent_socket, listener)
         listener.close
         parent_socket.close
@@ -91,13 +109,14 @@ module Seccomp
 
       private
 
-      def fork_supervisor(socket, other_socket, target_pid, options, configure)
+      def fork_supervisor(socket, other_socket, health_reader, health_writer, target_pid, options, configure)
         fork do
           other_socket.close
+          health_reader.close
           Process.setsid
           listener = FdPassing.recv_fd(socket)
           socket.close
-          instance = Supervisor.new(listener, target_pid:, **options)
+          instance = Supervisor.new(listener, target_pid:, health_writer:, **options)
           configure ? configure.call(instance) : instance.on_unknown { |request| request.continue! }
           instance.run
           exit! 0
@@ -107,9 +126,10 @@ module Seccomp
         end
       end
 
-      def spawn_supervisor(socket, other_socket, target_pid, options)
+      def spawn_supervisor(socket, other_socket, health_writer, target_pid, options)
         other_socket.close_on_exec = true
         socket.close_on_exec = false
+        health_writer.close_on_exec = false
         encoded_options = Marshal.dump(options).unpack1("H*")
         Process.spawn(
           RbConfig.ruby,
@@ -117,9 +137,28 @@ module Seccomp
           socket.fileno.to_s,
           target_pid.to_s,
           encoded_options,
+          health_writer.fileno.to_s,
           socket.fileno => socket.fileno,
+          health_writer.fileno => health_writer.fileno,
           pgroup: true
         )
+      end
+
+      def optional_filter_flags
+        features[:wait_killable_recv] ? Constants::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV : 0
+      end
+
+      def keep_health_reader(reader)
+        reader.close_on_exec = false
+        ENV["SECCOMP_NOTIFY_HEALTH_FD"] = reader.fileno.to_s
+        @supervisor_health_reader = reader
+      end
+
+      def supervisor_health_reader
+        return @supervisor_health_reader if defined?(@supervisor_health_reader)
+
+        fd = ENV["SECCOMP_NOTIFY_HEALTH_FD"]
+        @supervisor_health_reader = IO.for_fd(Integer(fd), autoclose: false) if fd
       end
     end
   end

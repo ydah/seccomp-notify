@@ -8,7 +8,7 @@ module Seccomp
       attr_reader :listener, :target_pid
 
       def initialize(listener, target_pid: nil, poll_interval: 0.1, default_errno: Errno::EPERM,
-        timeout: nil, concurrency: 1, features: Notify.features)
+        timeout: nil, concurrency: 1, features: Notify.features, health_writer: nil)
         raise ArgumentError, "concurrency must be positive" unless concurrency.positive?
 
         @listener = listener
@@ -18,6 +18,7 @@ module Seccomp
         @timeout = timeout
         @concurrency = concurrency
         @features = features
+        @health_writer = health_writer
         @sizes = Notify.notif_sizes
         raise NotSupportedError, "kernel notification structure is smaller than expected" if @sizes[:notif] < Structs::NOTIF_SIZE || @sizes[:resp] < Structs::RESPONSE_SIZE
 
@@ -53,6 +54,7 @@ module Seccomp
         @stop = true
         @memory_cache.each_value { |io| io.close unless io.closed? }
         @listener.close unless @listener.closed?
+        @health_writer&.close unless @health_writer&.closed?
       end
 
       def stop

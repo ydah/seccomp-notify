@@ -7,8 +7,9 @@ require "seccomp/notify"
 socket = UNIXSocket.for_fd(Integer(ARGV.fetch(0)))
 target_pid = Integer(ARGV.fetch(1))
 options = Marshal.load([ARGV.fetch(2)].pack("H*")) # rubocop:disable Security/MarshalLoad
+health_writer = IO.for_fd(Integer(ARGV.fetch(3)))
 listener = Seccomp::Notify::FdPassing.recv_fd(socket)
 socket.close
-supervisor = Seccomp::Notify::Supervisor.new(listener, target_pid:, **options)
+supervisor = Seccomp::Notify::Supervisor.new(listener, target_pid:, health_writer:, **options)
 supervisor.on_unknown { |request| request.continue! }
 supervisor.run
