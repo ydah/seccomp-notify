@@ -10,7 +10,7 @@ Gem::Specification.new do |spec|
 
   spec.summary = "Pure Ruby bindings for Linux seccomp user notifications"
   spec.description = "Builds seccomp cBPF filters and supervises Linux syscalls through SECCOMP_RET_USER_NOTIF without native extensions."
-  spec.homepage = "https://rubygems.org/gems/seccomp-notify"
+  spec.homepage = "https://ydah.github.io/seccomp-notify/"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.1.0"
   spec.metadata["rubygems_mfa_required"] = "true"

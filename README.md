@@ -15,6 +15,7 @@
   <a href="#features">Features</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#quick-start">Quick Start</a> ·
+  <a href="https://ydah.github.io/seccomp-notify/">API Docs</a> ·
   <a href="#responses">Responses</a> ·
   <a href="#security">Security</a> ·
   <a href="#development">Development</a>
