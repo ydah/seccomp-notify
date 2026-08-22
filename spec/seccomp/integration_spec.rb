@@ -75,6 +75,23 @@ RSpec.describe "seccomp user notification", linux: true do
     reader&.close
   end
 
+  it "reads the current address space after exec keeps the same pid" do
+    policy = Seccomp::Notify::Policy.new { notify :execve, :openat }
+    supervisor = Seccomp::Notify.spawn(policy) do
+      exec(RbConfig.ruby, "-e", 'File.open("/dev/null") {}')
+    end
+    paths = []
+    handler = lambda do |request|
+      paths << request.read_string(request.args[request.syscall == :execve ? 0 : 1])
+      request.continue!(unsafe: true)
+    end
+    supervisor.on(:execve, &handler)
+    supervisor.on(:openat, &handler)
+
+    expect(supervisor.run).to be_success
+    expect(paths).to include("/dev/null")
+  end
+
   it "injects a replacement fd when ADDFD is available" do
     skip "ADDFD unavailable" unless Seccomp::Notify.features[:addfd]
 

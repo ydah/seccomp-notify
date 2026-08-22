@@ -9,11 +9,14 @@ module Seccomp
       PAGE_SIZE = 4096
       SOCKADDR_STORAGE_SIZE = 128
 
-      def initialize(listener, request, cache, cache_mutex = Mutex.new)
+      def initialize(listener, request, _cache = nil, _cache_mutex = nil)
         @listener = listener
         @request = request
-        @cache = cache
-        @cache_mutex = cache_mutex
+        @memory = nil
+      end
+
+      def close
+        @memory&.close unless @memory&.closed?
       end
 
       def read(address, length)
@@ -25,7 +28,7 @@ module Seccomp
 
         @request.mark_pointer_read!
         data
-      rescue Errno::EIO, Errno::EFAULT, Errno::ENOENT, Errno::EACCES => error
+      rescue EOFError, Errno::EIO, Errno::EFAULT, Errno::ENOENT, Errno::EACCES => error
         raise MemoryReadError, error.message
       end
 
@@ -71,9 +74,7 @@ module Seccomp
       private
 
       def memory
-        @cache[@request.tid] || @cache_mutex.synchronize do
-          @cache[@request.tid] ||= File.open("/proc/#{@request.tid}/mem", File::RDONLY)
-        end
+        @memory ||= File.open("/proc/#{@request.tid}/mem", File::RDONLY)
       end
     end
   end

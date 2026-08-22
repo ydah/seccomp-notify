@@ -138,6 +138,10 @@ module Seccomp
         @pointer_read = true
       end
 
+      def close
+        @memory.close
+      end
+
       private
 
       def validate_id(request, buffer)

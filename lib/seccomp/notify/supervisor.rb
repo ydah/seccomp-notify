@@ -53,8 +53,6 @@ module Seccomp
         @handlers = {}
         @unknown_handler = ->(request) { request.error!(@default_errno) }
         @error_handler = ->(error, _request) { warn("seccomp-notify supervisor: #{error.full_message(highlight: false, order: :top)}") }
-        @memory_cache = {}
-        @memory_cache_mutex = Mutex.new
         @receive_mutex = Mutex.new
         @stop = false
         @listener_closed = false
@@ -103,7 +101,6 @@ module Seccomp
         status
       ensure
         @stop = true
-        @memory_cache.each_value { |io| io.close unless io.closed? }
         @listener.close unless @listener.closed?
         @health_writer&.close unless @health_writer&.closed?
       end
@@ -189,8 +186,8 @@ module Seccomp
           buffer,
           listener: @listener,
           sizes: @sizes,
-          memory_cache: @memory_cache,
-          memory_cache_mutex: @memory_cache_mutex,
+          memory_cache: nil,
+          memory_cache_mutex: nil,
           features: @features
         )
       end
@@ -205,7 +202,11 @@ module Seccomp
           warn("seccomp-notify error callback failed: #{callback_error.message}")
         end
       ensure
-        request&.error!(@default_errno) unless request&.responded?
+        begin
+          request&.error!(@default_errno) unless request&.responded?
+        ensure
+          request&.close
+        end
       end
     end
   end

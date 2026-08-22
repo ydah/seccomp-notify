@@ -5,12 +5,23 @@ RSpec.describe Seccomp::Notify::TargetMemory do
     events = []
     file = instance_double(File)
     request = instance_double(Seccomp::Notify::Request, tid: 123)
+    allow(File).to receive(:open).with("/proc/123/mem", File::RDONLY).and_return(file)
     allow(file).to receive(:pread) { events << :read; "abc" }
     allow(request).to receive(:valid?) { events << :validate; true }
     allow(request).to receive(:mark_pointer_read!)
 
-    expect(described_class.new(nil, request, {123 => file}).read(10, 3)).to eq("abc")
+    expect(described_class.new(nil, request).read(10, 3)).to eq("abc")
     expect(events).to eq(%i[read validate])
+  end
+
+  it "normalizes reads beyond target memory" do
+    file = instance_double(File)
+    request = instance_double(Seccomp::Notify::Request, tid: 123)
+    allow(File).to receive(:open).with("/proc/123/mem", File::RDONLY).and_return(file)
+    allow(file).to receive(:pread).and_raise(EOFError)
+
+    expect { described_class.new(nil, request).read(10, 3) }
+      .to raise_error(Seccomp::Notify::MemoryReadError)
   end
 
   it "decodes IPv4 and Unix socket addresses" do
