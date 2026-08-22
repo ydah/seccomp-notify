@@ -9,7 +9,7 @@ module Seccomp
       module_function
 
       def send_fd(socket, io)
-        socket.sendmsg("\0", 0, nil, Socket::AncillaryData.unix_rights(io))
+        socket.send_io(io)
       end
 
       def recv_fd(socket, timeout: 10)
