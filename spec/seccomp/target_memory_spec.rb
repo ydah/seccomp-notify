@@ -1,0 +1,31 @@
+# frozen_string_literal: true
+
+RSpec.describe Seccomp::Notify::TargetMemory do
+  it "reads before validating the notification" do
+    events = []
+    file = instance_double(File)
+    request = instance_double(Seccomp::Notify::Request, tid: 123)
+    allow(file).to receive(:pread) { events << :read; "abc" }
+    allow(request).to receive(:valid?) { events << :validate; true }
+    allow(request).to receive(:mark_pointer_read!)
+
+    expect(described_class.new(nil, request, {123 => file}).read(10, 3)).to eq("abc")
+    expect(events).to eq(%i[read validate])
+  end
+
+  it "decodes IPv4 and Unix socket addresses" do
+    memory = described_class.allocate
+    ipv4 = [Socket::AF_INET].pack("S<") + [443].pack("n") + IPAddr.new("127.0.0.1").hton + ("\0" * 8)
+    allow(memory).to receive(:read).and_return(ipv4, [Socket::AF_UNIX].pack("S<") + "/tmp/demo.sock\0")
+
+    inet = memory.read_sockaddr(0, ipv4.bytesize)
+    expect([inet.ip_address, inet.ip_port]).to eq(["127.0.0.1", 443])
+    expect(memory.read_sockaddr(0, 17).unix_path).to eq("/tmp/demo.sock")
+  end
+
+  it "rejects unknown socket families" do
+    memory = described_class.allocate
+    allow(memory).to receive(:read).and_return([65_535].pack("S<"))
+    expect { memory.read_sockaddr(0, 2) }.to raise_error(Seccomp::Notify::MemoryReadError, /family/)
+  end
+end

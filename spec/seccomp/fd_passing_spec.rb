@@ -1,16 +1,20 @@
 # frozen_string_literal: true
 
 RSpec.describe Seccomp::Notify::FdPassing do
-  it "passes an fd over a Unix socket" do
+  it "passes an fd between processes over a Unix socket" do
     left, right = UNIXSocket.pair
-    File.open(__FILE__) do |source|
-      described_class.send_fd(left, source)
-      received = described_class.recv_fd(right)
-      expect(received.read(20)).to eq(File.binread(__FILE__, 20))
-      received.close
+    pid = fork do
+      right.close
+      File.open(__FILE__) { |source| described_class.send_fd(left, source) }
+      exit! 0
     end
+    left.close
+    received = described_class.recv_fd(right)
+    expect(received.read(20)).to eq(File.binread(__FILE__, 20))
+    received.close
+    expect(Process.waitpid2(pid).last).to be_success
   ensure
-    left&.close
-    right&.close
+    left&.close unless left&.closed?
+    right&.close unless right&.closed?
   end
 end

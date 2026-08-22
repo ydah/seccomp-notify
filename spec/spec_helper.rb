@@ -26,6 +26,8 @@ else
   require_relative "../lib/seccomp/notify/bpf/builder"
   require_relative "../lib/seccomp/notify/policy"
   require_relative "../lib/seccomp/notify/fd_passing"
+  require_relative "../lib/seccomp/notify/target_memory"
+  require_relative "../lib/seccomp/notify/request"
 end
 
 RSpec.configure do |config|
