@@ -7,6 +7,7 @@ module Seccomp
   module Notify
     class TargetMemory
       PAGE_SIZE = 4096
+      SOCKADDR_STORAGE_SIZE = 128
 
       def initialize(listener, request, cache, cache_mutex = Mutex.new)
         @listener = listener
@@ -45,6 +46,7 @@ module Seccomp
 
       def read_sockaddr(address, length)
         raise MemoryReadError, "sockaddr is shorter than sa_family" if length < 2
+        raise MemoryReadError, "sockaddr is longer than sockaddr_storage" if length > SOCKADDR_STORAGE_SIZE
 
         bytes = read(address, length)
         case bytes.unpack1("S<")

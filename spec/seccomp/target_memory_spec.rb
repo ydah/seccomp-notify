@@ -29,6 +29,13 @@ RSpec.describe Seccomp::Notify::TargetMemory do
     expect { memory.read_sockaddr(0, 2) }.to raise_error(Seccomp::Notify::MemoryReadError, /family/)
   end
 
+  it "rejects oversized socket addresses before reading target memory" do
+    memory = described_class.allocate
+
+    expect { memory.read_sockaddr(1, 129) }
+      .to raise_error(Seccomp::Notify::MemoryReadError, /longer than sockaddr_storage/)
+  end
+
   it "preserves abstract Unix socket names" do
     memory = described_class.allocate
     bytes = [Socket::AF_UNIX].pack("S<") + "\0demo\0\0"
