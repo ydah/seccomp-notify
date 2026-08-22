@@ -1,0 +1,63 @@
+# frozen_string_literal: true
+
+require "fiddle"
+
+module Seccomp
+  module Notify
+    module Libc
+      HANDLE = Fiddle.dlopen(nil)
+      SYSCALL = Fiddle::Function.new(
+        HANDLE["syscall"],
+        [Fiddle::TYPE_LONG] * 4,
+        Fiddle::TYPE_LONG,
+        need_gvl: true
+      )
+      PRCTL = Fiddle::Function.new(
+        HANDLE["prctl"],
+        [Fiddle::TYPE_INT] * 5,
+        Fiddle::TYPE_INT
+      )
+      IOCTL = Fiddle::Function.new(
+        HANDLE["ioctl"],
+        [Fiddle::TYPE_INT, Fiddle::TYPE_LONG, Fiddle::TYPE_VOIDP],
+        Fiddle::TYPE_INT,
+        need_gvl: true
+      )
+
+      module_function
+
+      def architecture
+        @architecture ||= case RUBY_PLATFORM
+        when /x86_64/
+          :x86_64
+        when /aarch64|arm64/
+          :aarch64
+        else
+          raise NotSupportedError, "unsupported architecture: #{RUBY_PLATFORM}"
+        end
+      end
+
+      def prctl(option, arg2 = 0, arg3 = 0, arg4 = 0, arg5 = 0)
+        PRCTL.call(option, arg2, arg3, arg4, arg5)
+      end
+
+      def seccomp(operation, flags, buffer = 0)
+        pointer = buffer.is_a?(String) ? Fiddle::Pointer[buffer] : buffer
+        SYSCALL.call(Constants::SYS_SECCOMP.fetch(architecture), operation, flags, pointer.to_i)
+      end
+
+      def ioctl(fd, request, buffer)
+        IOCTL.call(fd, request, Fiddle::Pointer[buffer])
+      end
+
+      def notif_sizes
+        buffer = "\0" * 6
+        result = seccomp(Constants::SECCOMP_GET_NOTIF_SIZES, 0, buffer)
+        raise SystemCallError.new("seccomp(GET_NOTIF_SIZES)", Fiddle.last_error) if result.negative?
+
+        notif, resp, data = buffer.unpack("S<S<S<")
+        {notif: notif, resp: resp, data: data}.freeze
+      end
+    end
+  end
+end

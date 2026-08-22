@@ -1,0 +1,71 @@
+# frozen_string_literal: true
+
+require "ipaddr"
+require "socket"
+
+module Seccomp
+  module Notify
+    class TargetMemory
+      PAGE_SIZE = 4096
+
+      def initialize(listener, request, cache)
+        @listener = listener
+        @request = request
+        @cache = cache
+      end
+
+      def read(address, length)
+        raise ArgumentError, "length must be non-negative" if length.negative?
+
+        data = memory.pread(length, address)
+        raise MemoryReadError, "short read from target memory" unless data.bytesize == length
+        raise StaleNotificationError, "notification is no longer valid" unless @request.valid?
+
+        @request.mark_pointer_read!
+        data
+      rescue Errno::EIO, Errno::EFAULT, Errno::ENOENT, Errno::EACCES => error
+        raise MemoryReadError, error.message
+      end
+
+      def read_string(address, max: PAGE_SIZE)
+        raise ArgumentError, "max must be positive" unless max.positive?
+
+        result = +""
+        while result.bytesize < max
+          length = [PAGE_SIZE - ((address + result.bytesize) % PAGE_SIZE), max - result.bytesize].min
+          chunk = read(address + result.bytesize, length)
+          nul = chunk.index("\0")
+          return result << chunk.byteslice(0, nul) if nul
+
+          result << chunk
+        end
+        raise MemoryReadError, "NUL terminator not found within #{max} bytes"
+      end
+
+      def read_sockaddr(address, length)
+        raise MemoryReadError, "sockaddr is shorter than sa_family" if length < 2
+
+        bytes = read(address, length)
+        case bytes.unpack1("S<")
+        when Socket::AF_INET
+          raise MemoryReadError, "short AF_INET sockaddr" if length < 16
+          Addrinfo.tcp(IPAddr.ntop(bytes.byteslice(4, 4)), bytes.byteslice(2, 2).unpack1("n"))
+        when Socket::AF_INET6
+          raise MemoryReadError, "short AF_INET6 sockaddr" if length < 28
+          Addrinfo.tcp(IPAddr.ntop(bytes.byteslice(8, 16)), bytes.byteslice(2, 2).unpack1("n"))
+        when Socket::AF_UNIX
+          path = bytes.byteslice(2..).to_s.split("\0", 2).first
+          Addrinfo.unix(path)
+        else
+          raise MemoryReadError, "unsupported sockaddr family #{bytes.unpack1("S<")}"
+        end
+      end
+
+      private
+
+      def memory
+        @cache[@request.tid] ||= File.open("/proc/#{@request.tid}/mem", File::RDONLY)
+      end
+    end
+  end
+end

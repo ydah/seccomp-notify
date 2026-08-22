@@ -1,0 +1,14 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "socket"
+require "seccomp/notify"
+
+socket = UNIXSocket.for_fd(Integer(ARGV.fetch(0)))
+target_pid = Integer(ARGV.fetch(1))
+options = Marshal.load([ARGV.fetch(2)].pack("H*")) # rubocop:disable Security/MarshalLoad
+listener = Seccomp::Notify::FdPassing.recv_fd(socket)
+socket.close
+supervisor = Seccomp::Notify::Supervisor.new(listener, target_pid:, **options)
+supervisor.on_unknown { |request| request.continue! }
+supervisor.run
