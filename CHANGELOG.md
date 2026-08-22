@@ -7,9 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## v0.2.0 - 2026-08-22
 
-- Add argument-bit conditional notifications.
-- Allow policies to supervise `sendmsg` while preserving listener transfer.
-- Prevent notification receive from blocking the Ruby VM after target exit.
+- Stop supervising a non-child target once it becomes a zombie.
 
 ## v0.1.0 - 2026-08-22
 
