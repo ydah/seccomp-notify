@@ -55,6 +55,19 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
     policy = Seccomp::Notify::Policy.new
     policy.notify(:sendmsg)
     expect { described_class.new(policy).build }.to raise_error(Seccomp::Notify::InvalidPolicyError)
+    expect { Seccomp::Notify::Policy.new { deny :sendmsg } }.to raise_error(Seccomp::Notify::InvalidPolicyError)
+    expect { Seccomp::Notify::Policy.new { notify :fcntl } }.to raise_error(Seccomp::Notify::InvalidPolicyError)
+  end
+
+  it "allows listener transfer under a restrictive default" do
+    program = described_class.new(Seccomp::Notify::Policy.new(default: :errno), arch: :x86_64).build
+    constants = Seccomp::Notify::Constants
+    sendmsg = Seccomp::Notify::Syscalls.number(:sendmsg, :x86_64)
+    fcntl = Seccomp::Notify::Syscalls.number(:fcntl, :x86_64)
+
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: sendmsg)).to eq(constants::SECCOMP_RET_ALLOW)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: fcntl)).to eq(constants::SECCOMP_RET_ALLOW)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 1)).to eq(constants::SECCOMP_RET_ERRNO | Errno::EPERM::Errno)
   end
 
   it "rejects programs beyond the kernel instruction limit" do
@@ -62,5 +75,14 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
     instruction = Seccomp::Notify::BPF::Instruction.new(code: constants::BPF_RET_K, jt: 0, jf: 0, k: constants::SECCOMP_RET_ALLOW)
     expect { Seccomp::Notify::BPF::Program.new(Array.new(constants::BPF_MAXINSNS + 1, instruction)) }
       .to raise_error(Seccomp::Notify::FilterTooLargeError)
+  end
+
+  it "rejects unknown architectures and invalid errno values" do
+    expect { described_class.new(Seccomp::Notify::Policy.new, arch: :mips) }
+      .to raise_error(Seccomp::Notify::NotSupportedError)
+    expect { Seccomp::Notify::Policy.new { deny :openat, errno: 0 } }.to raise_error(ArgumentError)
+    expect { Seccomp::Notify::Policy.new { deny :openat, errno: 4096 } }.to raise_error(ArgumentError)
+    expect { Seccomp::Notify::Policy.new(flags: "log") }.to raise_error(ArgumentError)
+    expect { Seccomp::Notify::Policy.new(flags: 1 << 31) }.to raise_error(Seccomp::Notify::InvalidPolicyError)
   end
 end

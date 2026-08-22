@@ -6,17 +6,17 @@ module Seccomp
       attr_reader :id, :tid, :flags, :nr, :instruction_pointer, :args
       alias_method :pid, :tid
 
-      def self.from_binary(binary, listener:, sizes:, memory_cache:, features:)
+      def self.from_binary(binary, listener:, sizes:, memory_cache:, memory_cache_mutex:, features:)
         id, tid, flags, nr, audit_arch, ip, *args = binary.unpack(Structs::NOTIF_FORMAT)
         arch = case audit_arch
         when Constants::AUDIT_ARCH_X86_64 then :x86_64
         when Constants::AUDIT_ARCH_AARCH64 then :aarch64
         else raise NotSupportedError, "unsupported audit architecture 0x#{audit_arch.to_s(16)}"
         end
-        new(id:, tid:, flags:, nr:, arch:, instruction_pointer: ip, args:, listener:, sizes:, memory_cache:, features:)
+        new(id:, tid:, flags:, nr:, arch:, instruction_pointer: ip, args:, listener:, sizes:, memory_cache:, memory_cache_mutex:, features:)
       end
 
-      def initialize(id:, tid:, flags:, nr:, arch:, instruction_pointer:, args:, listener:, sizes:, memory_cache:, features:)
+      def initialize(id:, tid:, flags:, nr:, arch:, instruction_pointer:, args:, listener:, sizes:, memory_cache:, memory_cache_mutex:, features:)
         @id = id
         @tid = tid
         @flags = flags
@@ -27,7 +27,7 @@ module Seccomp
         @listener = listener
         @sizes = sizes
         @features = features
-        @memory = TargetMemory.new(listener, self, memory_cache)
+        @memory = TargetMemory.new(listener, self, memory_cache, memory_cache_mutex)
         @responded = false
         @pointer_read = false
       end
@@ -44,11 +44,11 @@ module Seccomp
 
       def valid?
         buffer = [@id].pack("Q<")
-        Ioctl.call(@listener, Ioctl::NOTIF_ID_VALID, buffer)
+        validate_id(Ioctl::NOTIF_ID_VALID, buffer)
         true
       rescue Errno::EINVAL
         begin
-          Ioctl.call(@listener, Ioctl::NOTIF_ID_VALID_OLD, buffer)
+          validate_id(Ioctl::NOTIF_ID_VALID_OLD, buffer)
           true
         rescue Errno::ENOENT
           false
@@ -85,7 +85,7 @@ module Seccomp
       # Emulates a failed syscall return.
       # @return [void]
       def error!(error = Errno::EPERM)
-        errno = error.respond_to?(:const_get) ? error::Errno : Integer(error)
+        errno = Constants.errno_number(error)
         respond!(value: 0, error: -errno, flags: 0)
       end
 
@@ -103,6 +103,18 @@ module Seccomp
       def add_fd!(io, flags: 0, newfd: 0, newfd_flags: 0)
         raise NotSupportedError, "SECCOMP_IOCTL_NOTIF_ADDFD is unavailable" unless @features[:addfd]
         ensure_unresponded!
+        unless [flags, newfd, newfd_flags].all? { |value| value.is_a?(Integer) } && (0..0xffff_ffff).cover?(newfd)
+          raise ArgumentError, "flags and fd values must be unsigned integers"
+        end
+        unless (flags & ~Constants::SECCOMP_ADDFD_FLAG_SETFD).zero?
+          raise ArgumentError, "flags may only contain SECCOMP_ADDFD_FLAG_SETFD"
+        end
+        unless (newfd_flags & ~Constants::O_CLOEXEC).zero?
+          raise ArgumentError, "newfd_flags may only contain O_CLOEXEC"
+        end
+        if (flags & Constants::SECCOMP_ADDFD_FLAG_SETFD).zero? && !newfd.zero?
+          raise ArgumentError, "newfd requires SECCOMP_ADDFD_FLAG_SETFD"
+        end
 
         addfd_flags = flags
         addfd_flags |= Constants::SECCOMP_ADDFD_FLAG_SEND if @features[:addfd_send]
@@ -128,11 +140,19 @@ module Seccomp
 
       private
 
+      def validate_id(request, buffer)
+        Ioctl.call(@listener, request, buffer)
+      rescue Errno::EINTR
+        retry
+      end
+
       def respond!(value:, error:, flags:)
         ensure_unresponded!
         buffer = [@id, value, error, flags].pack(Structs::RESPONSE_FORMAT).ljust(@sizes[:resp], "\0")
-        Ioctl.call(@listener, Ioctl.notif_send(@sizes[:resp]), buffer)
+        Ioctl.call(@listener, Ioctl::NOTIF_SEND, buffer)
         @responded = true
+      rescue Errno::EINTR
+        retry
       rescue Errno::ENOENT
         @responded = true
       end

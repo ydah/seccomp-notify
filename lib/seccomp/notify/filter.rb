@@ -14,7 +14,7 @@ module Seccomp
         fd = Libc.seccomp(Constants::SECCOMP_SET_MODE_FILTER, filter_flags, program.to_sock_fprog)
         raise SystemCallError.new("seccomp(SET_MODE_FILTER)", Fiddle.last_error) if fd.negative?
 
-        IO.for_fd(fd)
+        IO.for_fd(fd, "r")
       end
     end
   end

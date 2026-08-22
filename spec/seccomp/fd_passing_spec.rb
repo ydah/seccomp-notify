@@ -17,4 +17,13 @@ RSpec.describe Seccomp::Notify::FdPassing do
     left&.close unless left&.closed?
     right&.close unless right&.closed?
   end
+
+  it "rejects messages without an fd" do
+    left, right = UNIXSocket.pair
+    left.write("x")
+    expect { described_class.recv_fd(right) }.to raise_error(EOFError, /file descriptor/)
+  ensure
+    left&.close unless left&.closed?
+    right&.close unless right&.closed?
+  end
 end

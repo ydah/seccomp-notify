@@ -14,7 +14,8 @@ module Seccomp
         result[:addfd] = probe_addfd(0)
         result[:addfd_send] = probe_addfd(Constants::SECCOMP_ADDFD_FLAG_SEND)
         result[:wait_killable_recv] = probe_install(Constants::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV)
-        disabled.each { |name| result[name.to_sym] = false }
+        disabled.each { |name| result[name.to_sym] = false if result.key?(name.to_sym) }
+        result[:addfd_send] = false unless result[:addfd]
         result.freeze
       end
 

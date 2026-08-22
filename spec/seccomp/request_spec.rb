@@ -22,4 +22,23 @@ RSpec.describe Seccomp::Notify::Request do
     allow(request).to receive(:respond!)
     expect { request.continue!(unsafe: true) }.not_to output.to_stderr
   end
+
+  it "rejects invalid response errno values before issuing ioctl" do
+    request = described_class.allocate
+    request.instance_variable_set(:@responded, false)
+    expect { request.error!(0) }.to raise_error(ArgumentError)
+    expect { request.error!(4096) }.to raise_error(ArgumentError)
+    expect { request.error!(Object) }.to raise_error(ArgumentError)
+  end
+
+  it "rejects unavailable continuation and invalid ADDFD options before ioctl" do
+    request = described_class.allocate
+    request.instance_variable_set(:@responded, false)
+    request.instance_variable_set(:@features, {continue: false, addfd: true, addfd_send: false})
+    expect { request.continue! }.to raise_error(Seccomp::Notify::NotSupportedError)
+    expect { request.add_fd!(nil, flags: Seccomp::Notify::Constants::SECCOMP_ADDFD_FLAG_SEND) }.to raise_error(ArgumentError)
+    expect { request.add_fd!(nil, newfd: 3) }.to raise_error(ArgumentError)
+    expect { request.add_fd!(nil, newfd_flags: -1) }.to raise_error(ArgumentError)
+    expect { request.add_fd!(nil, flags: "setfd") }.to raise_error(ArgumentError)
+  end
 end

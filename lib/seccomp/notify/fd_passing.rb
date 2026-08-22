@@ -16,9 +16,12 @@ module Seccomp
         raise Timeout::Error, "timed out waiting for listener fd" unless IO.select([socket], nil, nil, timeout)
 
         _message, _address, _flags, control = socket.recvmsg(1, 0, 64, scm_rights: true)
-        raise EOFError, "target exited before sending listener fd" unless control
+        raise EOFError, "message did not contain a file descriptor" unless control
 
-        control.unix_rights.first
+        io = control.unix_rights.first
+        raise EOFError, "message did not contain a file descriptor" unless io
+
+        io
       end
     end
   end

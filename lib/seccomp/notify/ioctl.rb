@@ -23,14 +23,6 @@ module Seccomp
       NOTIF_ADDFD = ioc(WRITE, MAGIC, 3, 24)
       NOTIF_SET_FLAGS = ioc(WRITE, MAGIC, 4, 8)
 
-      def notif_recv(size)
-        ioc(READ | WRITE, MAGIC, 0, size)
-      end
-
-      def notif_send(size)
-        ioc(READ | WRITE, MAGIC, 1, size)
-      end
-
       def call(io, request, buffer)
         result = Libc.ioctl(io.fileno, request, buffer)
         return result unless result.negative?

@@ -28,4 +28,19 @@ RSpec.describe Seccomp::Notify::TargetMemory do
     allow(memory).to receive(:read).and_return([65_535].pack("S<"))
     expect { memory.read_sockaddr(0, 2) }.to raise_error(Seccomp::Notify::MemoryReadError, /family/)
   end
+
+  it "preserves abstract Unix socket names" do
+    memory = described_class.allocate
+    bytes = [Socket::AF_UNIX].pack("S<") + "\0demo\0\0"
+    allow(memory).to receive(:read).and_return(bytes)
+    expect(memory.read_sockaddr(0, bytes.bytesize).unix_path).to eq("\0demo")
+  end
+
+  it "preserves an IPv6 scope id" do
+    memory = described_class.allocate
+    bytes = [Socket::AF_INET6, 443, 0].pack("S<nN") + IPAddr.new("fe80::1").hton + [3].pack("L<")
+    allow(memory).to receive(:read).and_return(bytes)
+
+    expect(memory.read_sockaddr(0, bytes.bytesize).to_sockaddr.byteslice(24, 4).unpack1("L<")).to eq(3)
+  end
 end

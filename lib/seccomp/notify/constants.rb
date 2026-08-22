@@ -27,6 +27,7 @@ module Seccomp
       SECCOMP_USER_NOTIF_FLAG_CONTINUE = 1 << 0
       SECCOMP_ADDFD_FLAG_SETFD = 1 << 0
       SECCOMP_ADDFD_FLAG_SEND = 1 << 1
+      O_CLOEXEC = 0x80000
 
       AUDIT_ARCH_X86_64 = 0xc000_003e
       AUDIT_ARCH_AARCH64 = 0xc000_00b7
@@ -40,10 +41,22 @@ module Seccomp
       BPF_JMP_JGE_K = 0x35
       BPF_RET_K = 0x06
       BPF_MAXINSNS = 4096
+      MAX_ERRNO = 4095
       OFF_NR = 0
       OFF_ARCH = 4
       OFF_IP = 8
       OFF_ARGS = 16
+
+      module_function
+
+      def errno_number(value)
+        number = value.is_a?(Module) ? value.const_get(:Errno, false) : value
+        return number if number.is_a?(Integer) && (1..MAX_ERRNO).cover?(number)
+
+        raise ArgumentError, "errno must be between 1 and #{MAX_ERRNO}"
+      rescue NameError
+        raise ArgumentError, "errno must be between 1 and #{MAX_ERRNO}"
+      end
     end
   end
 end

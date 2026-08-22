@@ -8,10 +8,11 @@ module Seccomp
     class TargetMemory
       PAGE_SIZE = 4096
 
-      def initialize(listener, request, cache)
+      def initialize(listener, request, cache, cache_mutex = Mutex.new)
         @listener = listener
         @request = request
         @cache = cache
+        @cache_mutex = cache_mutex
       end
 
       def read(address, length)
@@ -52,9 +53,13 @@ module Seccomp
           Addrinfo.tcp(IPAddr.ntop(bytes.byteslice(4, 4)), bytes.byteslice(2, 2).unpack1("n"))
         when Socket::AF_INET6
           raise MemoryReadError, "short AF_INET6 sockaddr" if length < 28
-          Addrinfo.tcp(IPAddr.ntop(bytes.byteslice(8, 16)), bytes.byteslice(2, 2).unpack1("n"))
+          address = IPAddr.ntop(bytes.byteslice(8, 16))
+          scope = bytes.byteslice(24, 4).unpack1("L<")
+          address = "#{address}%#{scope}" unless scope.zero?
+          Addrinfo.tcp(address, bytes.byteslice(2, 2).unpack1("n"))
         when Socket::AF_UNIX
-          path = bytes.byteslice(2..).to_s.split("\0", 2).first
+          raw_path = bytes.byteslice(2..).to_s
+          path = raw_path.start_with?("\0") ? raw_path.sub(/\0+\z/, "") : raw_path.split("\0", 2).first
           Addrinfo.unix(path)
         else
           raise MemoryReadError, "unsupported sockaddr family #{bytes.unpack1("S<")}"
@@ -64,7 +69,9 @@ module Seccomp
       private
 
       def memory
-        @cache[@request.tid] ||= File.open("/proc/#{@request.tid}/mem", File::RDONLY)
+        @cache[@request.tid] || @cache_mutex.synchronize do
+          @cache[@request.tid] ||= File.open("/proc/#{@request.tid}/mem", File::RDONLY)
+        end
       end
     end
   end

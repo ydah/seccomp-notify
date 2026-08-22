@@ -5,8 +5,11 @@ module Seccomp
     module BPF
       class Builder
         LINEAR_LIMIT = 64
+        AUDIT_ARCHES = {x86_64: Constants::AUDIT_ARCH_X86_64, aarch64: Constants::AUDIT_ARCH_AARCH64}.freeze
 
         def initialize(policy, arch: Libc.architecture)
+          raise NotSupportedError, "unsupported architecture: #{arch}" unless AUDIT_ARCHES.key?(arch)
+
           @policy = policy
           @arch = arch
         end
@@ -20,10 +23,9 @@ module Seccomp
         private
 
         def prologue
-          arch = @arch == :x86_64 ? Constants::AUDIT_ARCH_X86_64 : Constants::AUDIT_ARCH_AARCH64
           [
             ins(Constants::BPF_LD_W_ABS, 0, 0, Constants::OFF_ARCH),
-            ins(Constants::BPF_JMP_JEQ_K, 1, 0, arch),
+            ins(Constants::BPF_JMP_JEQ_K, 1, 0, AUDIT_ARCHES.fetch(@arch)),
             ins(Constants::BPF_RET_K, 0, 0, Constants::SECCOMP_RET_KILL_PROCESS),
             ins(Constants::BPF_LD_W_ABS, 0, 0, Constants::OFF_NR)
           ]

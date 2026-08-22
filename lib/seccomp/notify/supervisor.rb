@@ -5,11 +5,35 @@ require "timeout"
 module Seccomp
   module Notify
     class Supervisor
+      USER_OPTIONS = %i[poll_interval default_errno timeout concurrency features].freeze
+      EXPECTED_SIZES = {notif: Structs::NOTIF_SIZE, resp: Structs::RESPONSE_SIZE, data: 64}.freeze
+
       attr_reader :listener, :target_pid
+
+      def self.validate_options!(options)
+        unknown = options.keys - USER_OPTIONS
+        raise ArgumentError, "unknown supervisor options: #{unknown.join(", ")}" unless unknown.empty?
+        if options.key?(:concurrency) && (!options[:concurrency].is_a?(Integer) || !options[:concurrency].positive?)
+          raise ArgumentError, "concurrency must be a positive integer"
+        end
+        if options.key?(:poll_interval) && !valid_duration?(options[:poll_interval], allow_zero: true)
+          raise ArgumentError, "poll_interval must be non-negative"
+        end
+        if options[:timeout] && !valid_duration?(options[:timeout], allow_zero: false)
+          raise ArgumentError, "timeout must be positive"
+        end
+        return unless options.key?(:default_errno)
+
+        Constants.errno_number(options[:default_errno])
+      end
+
+      def self.valid_duration?(value, allow_zero:)
+        value.is_a?(Numeric) && value.real? && value.finite? && (allow_zero ? !value.negative? : value.positive?)
+      end
 
       def initialize(listener, target_pid: nil, poll_interval: 0.1, default_errno: Errno::EPERM,
         timeout: nil, concurrency: 1, features: Notify.features, health_writer: nil)
-        raise ArgumentError, "concurrency must be positive" unless concurrency.positive?
+        self.class.validate_options!(poll_interval:, default_errno:, timeout:, concurrency:, features:)
 
         @listener = listener
         @target_pid = target_pid
@@ -20,12 +44,14 @@ module Seccomp
         @features = features
         @health_writer = health_writer
         @sizes = Notify.notif_sizes
-        raise NotSupportedError, "kernel notification structure is smaller than expected" if @sizes[:notif] < Structs::NOTIF_SIZE || @sizes[:resp] < Structs::RESPONSE_SIZE
+        raise NotSupportedError, "unsupported kernel notification sizes: #{@sizes.inspect}" unless @sizes == EXPECTED_SIZES
 
         @handlers = {}
         @unknown_handler = ->(request) { request.error!(@default_errno) }
         @error_handler = ->(error, _request) { warn("seccomp-notify supervisor: #{error.full_message(highlight: false, order: :top)}") }
         @memory_cache = {}
+        @memory_cache_mutex = Mutex.new
+        @receive_mutex = Mutex.new
         @stop = false
       end
 
@@ -34,6 +60,8 @@ module Seccomp
       # @yieldparam request [Request]
       # @return [Supervisor]
       def on(syscall, &handler)
+        raise ArgumentError, "handler block is required" unless handler
+
         @handlers[syscall.to_sym] = handler
         self
       end
@@ -42,6 +70,8 @@ module Seccomp
       # @yieldparam request [Request]
       # @return [Supervisor]
       def on_unknown(&handler)
+        raise ArgumentError, "handler block is required" unless handler
+
         @unknown_handler = handler
         self
       end
@@ -51,6 +81,8 @@ module Seccomp
       # @yieldparam request [Request]
       # @return [Supervisor]
       def on_error(&handler)
+        raise ArgumentError, "handler block is required" unless handler
+
         @error_handler = handler
         self
       end
@@ -80,6 +112,8 @@ module Seccomp
         return wait_until_listener_closes unless @target_pid
 
         loop do
+          return if @stop
+
           waited = Process.waitpid2(@target_pid, Process::WNOHANG)
           return waited.last if waited
           sleep(@poll_interval)
@@ -90,6 +124,8 @@ module Seccomp
 
       def wait_for_non_child
         loop do
+          return if @stop
+
           Process.kill(0, @target_pid)
           sleep(@poll_interval)
         end
@@ -105,19 +141,36 @@ module Seccomp
         process_one until @stop
       rescue IOError, Errno::EBADF, Errno::ENOTCONN
         @stop = true
+      rescue StandardError => error
+        warn("seccomp-notify worker failed: #{error.message}")
+        @stop = true
       end
 
       def process_one
-        return unless IO.select([@listener], nil, nil, @poll_interval)
+        request = @receive_mutex.synchronize { receive_request }
+        return unless request
 
-        buffer = "\0" * @sizes[:notif]
-        Ioctl.call(@listener, Ioctl.notif_recv(@sizes[:notif]), buffer)
-        request = Request.from_binary(buffer, listener: @listener, sizes: @sizes, memory_cache: @memory_cache, features: @features)
         dispatch(request)
       rescue Errno::EINTR
         retry
       rescue Errno::ENOENT
+        @stop = true if !@target_pid && Libc.poll_hup?(@listener.fileno)
         nil
+      end
+
+      def receive_request
+        return unless IO.select([@listener], nil, nil, @poll_interval)
+
+        buffer = "\0" * @sizes[:notif]
+        Ioctl.call(@listener, Ioctl::NOTIF_RECV, buffer)
+        Request.from_binary(
+          buffer,
+          listener: @listener,
+          sizes: @sizes,
+          memory_cache: @memory_cache,
+          memory_cache_mutex: @memory_cache_mutex,
+          features: @features
+        )
       end
 
       def dispatch(request)

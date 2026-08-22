@@ -28,6 +28,8 @@ else
   require_relative "../lib/seccomp/notify/fd_passing"
   require_relative "../lib/seccomp/notify/target_memory"
   require_relative "../lib/seccomp/notify/request"
+  require_relative "../lib/seccomp/notify/features"
+  require_relative "../lib/seccomp/notify/supervisor"
 end
 
 RSpec.configure do |config|

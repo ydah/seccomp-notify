@@ -23,6 +23,11 @@ module Seccomp
         Fiddle::TYPE_INT,
         need_gvl: true
       )
+      POLL = Fiddle::Function.new(
+        HANDLE["poll"],
+        [Fiddle::TYPE_VOIDP, Fiddle::TYPE_LONG, Fiddle::TYPE_INT],
+        Fiddle::TYPE_INT
+      )
 
       module_function
 
@@ -48,6 +53,14 @@ module Seccomp
 
       def ioctl(fd, request, buffer)
         IOCTL.call(fd, request, Fiddle::Pointer[buffer])
+      end
+
+      def poll_hup?(fd)
+        buffer = [fd, 1, 0].pack("l<s<s<")
+        result = POLL.call(Fiddle::Pointer[buffer], 1, 0)
+        raise SystemCallError.new("poll", Fiddle.last_error) if result.negative?
+
+        (buffer.unpack1("@6S<") & 0x10).positive?
       end
 
       def notif_sizes
