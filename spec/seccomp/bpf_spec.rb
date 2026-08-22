@@ -1,19 +1,27 @@
 # frozen_string_literal: true
 
 RSpec.describe Seccomp::Notify::BPF::Builder do
-  def execute(program, arch:, number:)
+  def execute(program, arch:, number:, args: [])
     accumulator = 0
     pc = 0
     loop do
       instruction = program.instructions.fetch(pc)
       case instruction.code
       when Seccomp::Notify::Constants::BPF_LD_W_ABS
-        accumulator = instruction.k == Seccomp::Notify::Constants::OFF_ARCH ? arch : number
+        accumulator = if instruction.k == Seccomp::Notify::Constants::OFF_ARCH
+          arch
+        elsif instruction.k == Seccomp::Notify::Constants::OFF_NR
+          number
+        else
+          args.fetch((instruction.k - Seccomp::Notify::Constants::OFF_ARGS) / 8, 0) & 0xffff_ffff
+        end
         pc += 1
       when Seccomp::Notify::Constants::BPF_JMP_JEQ_K
         pc += (accumulator == instruction.k ? instruction.jt : instruction.jf) + 1
       when Seccomp::Notify::Constants::BPF_JMP_JGE_K
         pc += (accumulator >= instruction.k ? instruction.jt : instruction.jf) + 1
+      when Seccomp::Notify::Constants::BPF_JMP_JSET_K
+        pc += ((accumulator & instruction.k).positive? ? instruction.jt : instruction.jf) + 1
       when Seccomp::Notify::Constants::BPF_JMP_JA
         pc += instruction.k + 1
       when Seccomp::Notify::Constants::BPF_RET_K
@@ -51,12 +59,29 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
     end
   end
 
-  it "rejects sendmsg even when added after policy construction" do
-    policy = Seccomp::Notify::Policy.new
-    policy.notify(:sendmsg)
-    expect { described_class.new(policy).build }.to raise_error(Seccomp::Notify::InvalidPolicyError)
-    expect { Seccomp::Notify::Policy.new { deny :sendmsg } }.to raise_error(Seccomp::Notify::InvalidPolicyError)
+  it "reserves only fcntl for listener transfer" do
+    expect { described_class.new(Seccomp::Notify::Policy.new { notify :sendmsg }).build }.not_to raise_error
+    expect { Seccomp::Notify::Policy.new { deny :sendmsg } }.not_to raise_error
     expect { Seccomp::Notify::Policy.new { notify :fcntl } }.to raise_error(Seccomp::Notify::InvalidPolicyError)
+  end
+
+  it "filters notifications by syscall argument bits" do
+    constants = Seccomp::Notify::Constants
+    policy = Seccomp::Notify::Policy.new { notify_if :openat, argument: 2, mask: 0x241 }
+    program = described_class.new(policy, arch: :x86_64).build
+
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 257, args: [0, 0, 0])).to eq(constants::SECCOMP_RET_ALLOW)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 257, args: [0, 0, 0x40])).to eq(constants::SECCOMP_RET_USER_NOTIF)
+  end
+
+  it "allows sendmsg only on the listener transfer socket" do
+    constants = Seccomp::Notify::Constants
+    policy = Seccomp::Notify::Policy.new { notify :sendmsg }
+    program = described_class.new(policy, arch: :x86_64, transfer_fd: 7).build
+    number = Seccomp::Notify::Syscalls.number(:sendmsg, :x86_64)
+
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [7])).to eq(constants::SECCOMP_RET_ALLOW)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [8])).to eq(constants::SECCOMP_RET_USER_NOTIF)
   end
 
   it "allows listener transfer under a restrictive default" do

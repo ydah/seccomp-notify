@@ -161,6 +161,9 @@ module Seccomp
         dispatch(request)
       rescue Errno::EINTR
         retry
+      rescue Errno::EAGAIN
+        @listener_closed = true if Libc.poll_hup?(@listener.fileno)
+        nil
       rescue Errno::ENOENT
         @listener_closed = true if Libc.poll_hup?(@listener.fileno)
         nil
@@ -168,6 +171,10 @@ module Seccomp
 
       def receive_request
         return unless IO.select([@listener], nil, nil, @poll_interval)
+        if Libc.poll_hup?(@listener.fileno)
+          @listener_closed = true
+          return
+        end
 
         buffer = "\0" * @sizes[:notif]
         Ioctl.call(@listener, Ioctl::NOTIF_RECV, buffer)

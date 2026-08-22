@@ -282,6 +282,20 @@ RSpec.describe "seccomp user notification", linux: true do
     Process.waitpid(pid) rescue nil
   end
 
+  it "does not block the Ruby VM when the last filter user exits after a notification" do
+    supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :getpid }, concurrency: 2) do
+      Process.pid
+    end
+    supervisor.on(:getpid) { |request| request.allow!(123) }
+
+    expect(Timeout.timeout(2) { supervisor.run }).to be_success
+  ensure
+    if supervisor&.target_pid
+      Process.kill("KILL", supervisor.target_pid) rescue nil
+      Process.waitpid(supervisor.target_pid) rescue nil
+    end
+  end
+
   it "keeps supervising descendants after the direct child exits" do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :openat }) do

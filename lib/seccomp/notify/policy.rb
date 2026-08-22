@@ -3,7 +3,7 @@
 module Seccomp
   module Notify
     class Policy
-      BOOTSTRAP_SYSCALLS = %i[fcntl sendmsg].freeze
+      BOOTSTRAP_SYSCALLS = %i[fcntl].freeze
       ALLOWED_FLAGS = Constants::SECCOMP_FILTER_FLAG_LOG |
         Constants::SECCOMP_FILTER_FLAG_SPEC_ALLOW |
         Constants::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV
@@ -21,6 +21,7 @@ module Seccomp
 
         @flags = flags
         @notifications = []
+        @conditional_notifications = []
         @denials = {}
         deny_io_uring! if deny_io_uring
         instance_eval(&block) if block
@@ -32,6 +33,14 @@ module Seccomp
       # @return [void]
       def notify(*names)
         @notifications.concat(names.map(&:to_sym))
+      end
+
+      # Notifies only when one of the low 32 bits in a syscall argument is set.
+      def notify_if(name, argument:, mask:)
+        raise ArgumentError, "argument must be between 0 and 5" unless (0..5).cover?(argument)
+        raise ArgumentError, "mask must be between 1 and 0xffffffff" unless mask.is_a?(Integer) && (1..0xffff_ffff).cover?(mask)
+
+        @conditional_notifications << [name.to_sym, argument, mask]
       end
 
       # Rejects syscalls in the kernel without notifying the supervisor.
@@ -67,6 +76,12 @@ module Seccomp
 
       def notified?(name)
         @notifications.include?(name.to_sym)
+      end
+
+      def conditional_notifications(arch)
+        @conditional_notifications.filter_map do |name, argument, mask|
+          [Syscalls.number(name, arch), argument, mask] unless notified?(name) || @denials.key?(name)
+        end
       end
 
       private

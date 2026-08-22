@@ -7,17 +7,22 @@ module Seccomp
         LINEAR_LIMIT = 64
         AUDIT_ARCHES = {x86_64: Constants::AUDIT_ARCH_X86_64, aarch64: Constants::AUDIT_ARCH_AARCH64}.freeze
 
-        def initialize(policy, arch: Libc.architecture)
+        def initialize(policy, arch: Libc.architecture, transfer_fd: nil)
           raise NotSupportedError, "unsupported architecture: #{arch}" unless AUDIT_ARCHES.key?(arch)
+          raise ArgumentError, "transfer_fd must be a non-negative integer" if transfer_fd && (!transfer_fd.is_a?(Integer) || transfer_fd.negative?)
 
           @policy = policy
           @arch = arch
+          @transfer_fd = transfer_fd
         end
 
         def build
           decisions = @policy.decisions(@arch)
+          if @transfer_fd.nil? && @policy.default_action != Constants::SECCOMP_RET_ALLOW && !@policy.notified?(:sendmsg)
+            decisions[Syscalls.number(:sendmsg, @arch)] = Constants::SECCOMP_RET_ALLOW
+          end
           body = decisions.length <= LINEAR_LIMIT ? linear(decisions) : tree(decisions.sort)
-          Program.new(prologue + body)
+          Program.new(prologue + transfer_allowance + conditional_notifications + body)
         end
 
         private
@@ -35,6 +40,28 @@ module Seccomp
           decisions.flat_map do |number, action|
             [ins(Constants::BPF_JMP_JEQ_K, 0, 1, number), ins(Constants::BPF_RET_K, 0, 0, action)]
           end << ins(Constants::BPF_RET_K, 0, 0, @policy.default_action)
+        end
+
+        def transfer_allowance
+          return [] unless @transfer_fd
+
+          conditional(Syscalls.number(:sendmsg, @arch), 0, @transfer_fd, Constants::BPF_JMP_JEQ_K)
+        end
+
+        def conditional_notifications
+          @policy.conditional_notifications(@arch).flat_map do |number, argument, mask|
+            conditional(number, argument, mask, Constants::BPF_JMP_JSET_K)
+          end
+        end
+
+        def conditional(number, argument, value, comparison)
+          [
+            ins(Constants::BPF_JMP_JEQ_K, 0, 3, number),
+            ins(Constants::BPF_LD_W_ABS, 0, 0, Constants::OFF_ARGS + argument * 8),
+            ins(comparison, 0, 1, value),
+            ins(Constants::BPF_RET_K, 0, 0, comparison == Constants::BPF_JMP_JEQ_K ? Constants::SECCOMP_RET_ALLOW : Constants::SECCOMP_RET_USER_NOTIF),
+            ins(Constants::BPF_LD_W_ABS, 0, 0, Constants::OFF_NR)
+          ]
         end
 
         def tree(decisions)

@@ -39,6 +39,7 @@ module Seccomp
       BPF_JMP_JA = 0x05
       BPF_JMP_JEQ_K = 0x15
       BPF_JMP_JGE_K = 0x35
+      BPF_JMP_JSET_K = 0x45
       BPF_RET_K = 0x06
       BPF_MAXINSNS = 4096
       MAX_ERRNO = 4095

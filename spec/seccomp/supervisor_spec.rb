@@ -29,7 +29,7 @@ RSpec.describe Seccomp::Notify::Supervisor do
     policy = Seccomp::Notify::Policy.new
     allow(Seccomp::Notify).to receive(:features).and_return(features.merge(wait_killable_recv: true))
 
-    _program, flags = Seccomp::Notify.send(:prepare_supervision, policy, features:)
+    _program, flags = Seccomp::Notify.send(:prepare_supervision, policy, {features:})
 
     expect(flags & Seccomp::Notify::Constants::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV).to be_zero
   end

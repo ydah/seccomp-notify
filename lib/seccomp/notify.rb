@@ -62,8 +62,8 @@ module Seccomp
           raise ArgumentError, "recv_timeout must be positive"
         end
 
-        program, install_flags = prepare_supervision(policy, supervisor_options)
         parent_socket, child_socket = UNIXSocket.pair
+        program, install_flags = prepare_supervision(policy, supervisor_options, transfer_fd: child_socket.fileno)
         health_reader, health_writer = IO.pipe
         pid = fork do
           parent_socket.close
@@ -102,11 +102,11 @@ module Seccomp
         raise ArgumentError, "supervisor must be :spawn or :fork" unless %i[spawn fork].include?(supervisor)
         raise ArgumentError, "supervisor: :spawn does not support Ruby handler blocks" if supervisor == :spawn && configure
 
-        program, install_flags = prepare_supervision(policy, options)
         selected_features = options.fetch(:features, features)
         raise NotSupportedError, "supervise_self requires CONTINUE when no handler block is given" if !configure && !selected_features[:continue]
 
         parent_socket, supervisor_socket = UNIXSocket.pair
+        program, install_flags = prepare_supervision(policy, options, transfer_fd: parent_socket.fileno)
         health_reader, health_writer = IO.pipe
         target_pid = Process.pid
         supervisor_pid = case supervisor
@@ -175,14 +175,14 @@ module Seccomp
         )
       end
 
-      def prepare_supervision(policy, options)
+      def prepare_supervision(policy, options, transfer_fd: nil)
         Supervisor.validate_options!(options)
         sizes = notif_sizes
         raise NotSupportedError, "unsupported kernel notification sizes: #{sizes.inspect}" unless sizes == Supervisor::EXPECTED_SIZES
 
         selected_features = options.fetch(:features, features)
         optional_flags = selected_features[:wait_killable_recv] ? Constants::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV : 0
-        [BPF::Builder.new(policy).build, policy.flags | optional_flags]
+        [BPF::Builder.new(policy, transfer_fd:).build, policy.flags | optional_flags]
       end
 
       def keep_health_reader(reader)
