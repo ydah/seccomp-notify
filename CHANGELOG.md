@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.1.0
+All notable changes to seccomp-notify are documented here.
 
-- Add x86_64 and aarch64 cBPF filter generation.
-- Add listener fd passing and parent/child supervision helpers.
-- Add notification responses, target-memory readers, feature detection, and ADDFD support.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and versions follow [Semantic Versioning](https://semver.org/).
+
+## v0.1.0 - 2026-08-22
+
+- Initial release
