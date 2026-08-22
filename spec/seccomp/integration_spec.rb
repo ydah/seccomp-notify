@@ -155,7 +155,7 @@ RSpec.describe "seccomp user notification", linux: true do
 
   it "transfers the listener under a restrictive default policy" do
     policy = Seccomp::Notify::Policy.new(default: :errno) { notify :close, :exit_group }
-    supervisor = Timeout.timeout(2) { Seccomp::Notify.spawn(policy, recv_timeout: 1) {} }
+    supervisor = Timeout.timeout(2) { Seccomp::Notify.spawn(policy) {} }
     supervisor.on(:close) { |request| request.continue! }
     supervisor.on(:exit_group) { |request| request.continue! }
 
