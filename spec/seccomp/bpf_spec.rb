@@ -74,6 +74,18 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
     expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 257, args: [0, 0, 0x40])).to eq(constants::SECCOMP_RET_USER_NOTIF)
   end
 
+  it "checks every condition for one syscall before using the default" do
+    constants = Seccomp::Notify::Constants
+    policy = Seccomp::Notify::Policy.new do
+      notify_if :openat, argument: 1, mask: 0x01
+      notify_if :openat, argument: 2, mask: 0x40
+    end
+    program = described_class.new(policy, arch: :x86_64).build
+
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 257, args: [0, 0, 0])).to eq(constants::SECCOMP_RET_ALLOW)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 257, args: [0, 0, 0x40])).to eq(constants::SECCOMP_RET_USER_NOTIF)
+  end
+
   it "allows sendmsg only on the listener transfer socket" do
     constants = Seccomp::Notify::Constants
     policy = Seccomp::Notify::Policy.new { notify :sendmsg }
@@ -82,6 +94,26 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
 
     expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [7])).to eq(constants::SECCOMP_RET_ALLOW)
     expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [8])).to eq(constants::SECCOMP_RET_USER_NOTIF)
+  end
+
+  it "allows listener transfer before evaluating a conditional sendmsg rule" do
+    constants = Seccomp::Notify::Constants
+    policy = Seccomp::Notify::Policy.new { notify_if :sendmsg, argument: 1, mask: 1 }
+    program = described_class.new(policy, arch: :x86_64, transfer_fd: 7).build
+    number = Seccomp::Notify::Syscalls.number(:sendmsg, :x86_64)
+
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [7, 1])).to eq(constants::SECCOMP_RET_ALLOW)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [8, 1])).to eq(constants::SECCOMP_RET_USER_NOTIF)
+  end
+
+  it "preserves the sendmsg bootstrap allowance under a restrictive default" do
+    constants = Seccomp::Notify::Constants
+    policy = Seccomp::Notify::Policy.new(default: :errno) { notify_if :sendmsg, argument: 1, mask: 1 }
+    program = described_class.new(policy, arch: :x86_64).build
+    number = Seccomp::Notify::Syscalls.number(:sendmsg, :x86_64)
+
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [7, 0])).to eq(constants::SECCOMP_RET_ALLOW)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number:, args: [7, 1])).to eq(constants::SECCOMP_RET_USER_NOTIF)
   end
 
   it "allows listener transfer under a restrictive default" do
