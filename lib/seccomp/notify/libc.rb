@@ -50,6 +50,13 @@ module Seccomp
         SYSCALL.call(Constants::SYS_SECCOMP.fetch(architecture), operation, flags, pointer.to_i)
       end
 
+      def tgkill(tgid, tid, signal)
+        result = SYSCALL.call(Constants::SYS_TGKILL.fetch(architecture), tgid, tid, signal)
+        raise SystemCallError.new("tgkill", Fiddle.last_error) if result.negative?
+
+        result
+      end
+
       def ioctl(fd, request, buffer)
         IOCTL.call(fd, request, Fiddle::Pointer[buffer])
       end

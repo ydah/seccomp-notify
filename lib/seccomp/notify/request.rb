@@ -130,8 +130,10 @@ module Seccomp
 
       def kill!(signal = "KILL")
         ensure_unresponded!
-        Process.kill(signal, @tid)
-        @responded = true
+        signal = Signal.list.fetch(signal.to_s.delete_prefix("SIG")) { raise ArgumentError, "unknown signal: #{signal.inspect}" } unless signal.is_a?(Integer)
+        tgid = Integer(File.read("/proc/#{@tid}/status")[/^Tgid:\s+(\d+)/, 1])
+        Libc.tgkill(tgid, @tid, signal)
+        error!
       end
 
       def mark_pointer_read!

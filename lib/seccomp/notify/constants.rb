@@ -33,6 +33,7 @@ module Seccomp
       AUDIT_ARCH_AARCH64 = 0xc000_00b7
       AUDIT_ARCH_I386 = 0x4000_0003
       SYS_SECCOMP = {x86_64: 317, aarch64: 277}.freeze
+      SYS_TGKILL = {x86_64: 234, aarch64: 131}.freeze
 
       PR_SET_NO_NEW_PRIVS = 38
       PR_SET_PTRACER = 0x5961_6d61

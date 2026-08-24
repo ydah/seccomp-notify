@@ -41,4 +41,18 @@ RSpec.describe Seccomp::Notify::Request do
     expect { request.add_fd!(nil, newfd_flags: -1) }.to raise_error(ArgumentError)
     expect { request.add_fd!(nil, flags: "setfd") }.to raise_error(ArgumentError)
   end
+
+  it "kills the thread group containing the issuing thread" do
+    request = described_class.allocate
+    request.instance_variable_set(:@responded, false)
+    request.instance_variable_set(:@tid, 123)
+    allow(File).to receive(:read).with("/proc/123/status").and_return("Name:\truby\nTgid:\t42\n")
+    allow(Seccomp::Notify::Libc).to receive(:tgkill)
+    allow(request).to receive(:error!)
+
+    request.kill!
+
+    expect(Seccomp::Notify::Libc).to have_received(:tgkill).with(42, 123, Signal.list.fetch("KILL"))
+    expect(request).to have_received(:error!)
+  end
 end
