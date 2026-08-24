@@ -102,7 +102,8 @@ syscall, not the process ID.
 `supervise_self(policy, supervisor: :fork)` accepts a block that configures the child supervisor.
 The safer `:spawn` form starts a clean Ruby VM and supports the default pass-through handler only.
 Both forms detach the supervisor child, so broad `Process.wait` calls in the target can still
-observe related lifecycle effects.
+observe related lifecycle effects. The default pass-through handler requires `continue!` and Linux
+5.5 or newer; handler-based supervision works on Linux 5.0 or newer.
 
 ## Responses
 
@@ -137,8 +138,9 @@ If the target calls `exec`, the pipe descriptor is inherited and published as
 - I/O submitted through an existing `io_uring` does not pass through the filter;
   `io_uring_setup` is denied by default.
 - If the supervisor dies, blocked notification syscalls return `ENOSYS`.
-- `fcntl` and `sendmsg` must remain allowed because Ruby uses them to wrap and transfer the listener
-  descriptor. Policies that notify or deny them are rejected.
+- `fcntl` must remain allowed while Ruby wraps the listener descriptor, so policies that notify or
+  deny it are rejected. `sendmsg` may be filtered; only listener transfer on its reserved descriptor
+  is allowed, and that descriptor remains open across `exec` to prevent fd-number reuse.
 
 ## Examples
 

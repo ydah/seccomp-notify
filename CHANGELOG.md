@@ -9,6 +9,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Stop supervising a non-child target once it becomes a zombie.
 - Read target memory from the current address space after `exec` and normalize EOF failures.
+- Kill the issuing thread group without treating a thread ID as a process ID.
+- Keep the listener transfer descriptor reserved so later `sendmsg` calls cannot bypass policy.
+- Reject x32 syscalls, conflicting policy actions, and invalid emulated return values.
+- Preserve the protocol-neutral type of decoded socket addresses.
 
 ## v0.1.0 - 2026-08-22
 
