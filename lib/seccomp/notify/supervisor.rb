@@ -54,6 +54,7 @@ module Seccomp
         @unknown_handler = ->(request) { request.error!(@default_errno) }
         @error_handler = ->(error, _request) { warn("seccomp-notify supervisor: #{error.full_message(highlight: false, order: :top)}") }
         @receive_mutex = Mutex.new
+        # Ruby publishes object-reference writes atomically; stale reads can only add one poll interval here.
         @stop = false
         @listener_closed = false
       end

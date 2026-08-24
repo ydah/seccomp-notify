@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "socket"
+require "ipaddr"
 
 module Seccomp
   module Notify
@@ -54,10 +55,16 @@ module Seccomp
         case bytes.unpack1("S<")
         when Socket::AF_INET
           raise MemoryReadError, "short AF_INET sockaddr" if length < 16
-          Addrinfo.new(bytes.byteslice(0, 16))
+          port = bytes.unpack1("@2n")
+          host = IPAddr.ntop(bytes.byteslice(4, 4))
+          Addrinfo.new(Socket.sockaddr_in(port, host), Socket::AF_INET, 0, 0)
         when Socket::AF_INET6
           raise MemoryReadError, "short AF_INET6 sockaddr" if length < 28
-          Addrinfo.new(bytes.byteslice(0, 28))
+          port = bytes.unpack1("@2n")
+          host = IPAddr.ntop(bytes.byteslice(8, 16))
+          scope = bytes.unpack1("@24L<")
+          host = "#{host}%#{scope}" unless scope.zero?
+          Addrinfo.new(Socket.sockaddr_in(port, host), Socket::AF_INET6, 0, 0)
         when Socket::AF_UNIX
           raw_path = bytes.byteslice(2..).to_s
           path = raw_path.start_with?("\0") ? raw_path : raw_path.split("\0", 2).first

@@ -46,8 +46,9 @@ module Seccomp
       end
 
       def seccomp(operation, flags, buffer = 0)
-        pointer = buffer.is_a?(String) ? Fiddle::Pointer[buffer] : buffer
-        SYSCALL.call(Constants::SYS_SECCOMP.fetch(architecture), operation, flags, pointer.to_i)
+        with_pointer(buffer) do |pointer|
+          SYSCALL.call(Constants::SYS_SECCOMP.fetch(architecture), operation, flags, pointer.to_i)
+        end
       end
 
       def tgkill(tgid, tid, signal)
@@ -58,12 +59,12 @@ module Seccomp
       end
 
       def ioctl(fd, request, buffer)
-        IOCTL.call(fd, request, Fiddle::Pointer[buffer])
+        with_pointer(buffer) { |pointer| IOCTL.call(fd, request, pointer) }
       end
 
       def poll_hup?(fd)
         buffer = [fd, 1, 0].pack("l<s<s<")
-        result = POLL.call(Fiddle::Pointer[buffer], 1, 0)
+        result = with_pointer(buffer) { |pointer| POLL.call(pointer, 1, 0) }
         raise SystemCallError.new("poll", Fiddle.last_error) if result.negative?
 
         revents = buffer.unpack1("@6S<")
@@ -78,6 +79,15 @@ module Seccomp
         notif, resp, data = buffer.unpack("S<S<S<")
         {notif: notif, resp: resp, data: data}.freeze
       end
+
+      def with_pointer(buffer)
+        return yield buffer unless buffer.is_a?(String)
+
+        pointer = Fiddle::Pointer.malloc(buffer.bytesize)
+        pointer[0, buffer.bytesize] = buffer
+        yield(pointer).tap { buffer.replace(pointer[0, buffer.bytesize]) }
+      end
+      private_class_method :with_pointer
     end
   end
 end
