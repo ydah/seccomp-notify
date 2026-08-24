@@ -87,6 +87,9 @@ module Seccomp
       private
 
       def validate!
+        conflict = (@notifications + @conditional_notifications.map(&:first)).find { |name| @denials.key?(name) }
+        raise InvalidPolicyError, "#{conflict} cannot be both notified and denied" if conflict
+
         invalid_bootstrap = BOOTSTRAP_SYSCALLS.find { |name| notified?(name) || @denials.key?(name) }
         if invalid_bootstrap
           raise InvalidPolicyError, "#{invalid_bootstrap} must be allowed while transferring the listener fd"

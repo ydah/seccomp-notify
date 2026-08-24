@@ -32,12 +32,17 @@ module Seccomp
         private
 
         def prologue
-          [
+          instructions = [
             ins(Constants::BPF_LD_W_ABS, 0, 0, Constants::OFF_ARCH),
             ins(Constants::BPF_JMP_JEQ_K, 1, 0, AUDIT_ARCHES.fetch(@arch)),
             ins(Constants::BPF_RET_K, 0, 0, Constants::SECCOMP_RET_KILL_PROCESS),
             ins(Constants::BPF_LD_W_ABS, 0, 0, Constants::OFF_NR)
           ]
+          if @arch == :x86_64
+            instructions << ins(Constants::BPF_JMP_JGE_K, 0, 1, Constants::X32_SYSCALL_BIT)
+            instructions << ins(Constants::BPF_RET_K, 0, 0, Constants::SECCOMP_RET_KILL_PROCESS)
+          end
+          instructions
         end
 
         def linear(decisions)

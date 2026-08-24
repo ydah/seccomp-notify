@@ -44,6 +44,7 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
 
     constants = Seccomp::Notify::Constants
     expect(execute(program, arch: constants::AUDIT_ARCH_I386, number: 257)).to eq(constants::SECCOMP_RET_KILL_PROCESS)
+    expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: constants::X32_SYSCALL_BIT | 257)).to eq(constants::SECCOMP_RET_KILL_PROCESS)
     expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 257)).to eq(constants::SECCOMP_RET_USER_NOTIF)
     expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 42)).to eq(constants::SECCOMP_RET_ERRNO | Errno::EACCES::Errno)
     expect(execute(program, arch: constants::AUDIT_ARCH_X86_64, number: 1)).to eq(constants::SECCOMP_RET_ALLOW)
@@ -141,5 +142,12 @@ RSpec.describe Seccomp::Notify::BPF::Builder do
     expect { Seccomp::Notify::Policy.new { deny :openat, errno: 4096 } }.to raise_error(ArgumentError)
     expect { Seccomp::Notify::Policy.new(flags: "log") }.to raise_error(ArgumentError)
     expect { Seccomp::Notify::Policy.new(flags: 1 << 31) }.to raise_error(Seccomp::Notify::InvalidPolicyError)
+  end
+
+  it "rejects conflicting policy actions" do
+    expect { Seccomp::Notify::Policy.new { notify :openat; deny :openat } }
+      .to raise_error(Seccomp::Notify::InvalidPolicyError, /both notified and denied/)
+    expect { Seccomp::Notify::Policy.new { notify_if :openat, argument: 0, mask: 1; deny :openat } }
+      .to raise_error(Seccomp::Notify::InvalidPolicyError, /both notified and denied/)
   end
 end
