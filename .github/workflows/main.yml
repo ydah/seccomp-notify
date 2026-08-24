@@ -15,6 +15,9 @@ jobs:
       matrix:
         ruby:
           - '3.1'
+          - '3.2'
+          - '3.3'
+          - '3.4'
           - '4.0'
         platform:
           - runner: ubuntu-24.04
