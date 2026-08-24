@@ -54,7 +54,7 @@ module Seccomp
         @unknown_handler = ->(request) { request.error!(@default_errno) }
         @error_handler = ->(error, _request) { warn("seccomp-notify supervisor: #{error.full_message(highlight: false, order: :top)}") }
         @receive_mutex = Mutex.new
-        # Ruby publishes object-reference writes atomically; stale reads can only add one poll interval here.
+        @state_mutex = Mutex.new
         @stop = false
         @listener_closed = false
       end
@@ -96,18 +96,18 @@ module Seccomp
       def run
         workers = Array.new(@concurrency) { Thread.new { event_loop } }
         status = wait_for_target
-        wait_until_listener_closes if @target_pid && !@stop
-        @stop = true
+        wait_until_listener_closes if @target_pid && !stopped?
+        stop
         workers.each(&:join)
         status
       ensure
-        @stop = true
+        stop
         @listener.close unless @listener.closed?
         @health_writer&.close unless @health_writer&.closed?
       end
 
       def stop
-        @stop = true
+        @state_mutex.synchronize { @stop = true }
       end
 
       private
@@ -116,7 +116,7 @@ module Seccomp
         return wait_until_listener_closes unless @target_pid
 
         loop do
-          return if @stop
+          return if stopped?
 
           waited = Process.waitpid2(@target_pid, Process::WNOHANG)
           return waited.last if waited
@@ -130,7 +130,7 @@ module Seccomp
 
       def wait_for_non_child
         loop do
-          return if @stop
+          return if stopped?
           return if target_zombie?
 
           Process.kill(0, @target_pid)
@@ -147,16 +147,16 @@ module Seccomp
       end
 
       def wait_until_listener_closes
-        sleep(@poll_interval) until @stop || @listener_closed
+        sleep(@poll_interval) until stopped? || listener_closed?
       end
 
       def event_loop
-        process_one until @stop || @listener_closed
+        process_one until stopped? || listener_closed?
       rescue IOError, Errno::EBADF, Errno::ENOTCONN
-        @stop = true
+        stop
       rescue StandardError => error
         warn("seccomp-notify worker failed: #{error.message}")
-        @stop = true
+        stop
       end
 
       def process_one
@@ -167,17 +167,17 @@ module Seccomp
       rescue Errno::EINTR
         retry
       rescue Errno::EAGAIN
-        @listener_closed = true if Libc.poll_hup?(@listener.fileno)
+        mark_listener_closed if Libc.poll_hup?(@listener.fileno)
         nil
       rescue Errno::ENOENT
-        @listener_closed = true if Libc.poll_hup?(@listener.fileno)
+        mark_listener_closed if Libc.poll_hup?(@listener.fileno)
         nil
       end
 
       def receive_request
         return unless IO.select([@listener], nil, nil, @poll_interval)
         if Libc.poll_hup?(@listener.fileno)
-          @listener_closed = true
+          mark_listener_closed
           return
         end
 
@@ -208,6 +208,18 @@ module Seccomp
         ensure
           request&.close
         end
+      end
+
+      def stopped?
+        @state_mutex.synchronize { @stop }
+      end
+
+      def listener_closed?
+        @state_mutex.synchronize { @listener_closed }
+      end
+
+      def mark_listener_closed
+        @state_mutex.synchronize { @listener_closed = true }
       end
     end
   end

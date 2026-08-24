@@ -12,6 +12,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Reject x32 syscalls, conflicting policy actions, and invalid emulated return values.
 - Preserve the protocol-neutral type of decoded socket addresses.
 - Marshal ioctl and seccomp buffers through native memory for compacting-GC safety.
+- Reduce runtime feature detection from four isolated child probes to two and synchronize supervisor shutdown state.
 
 ## v0.2.0 - 2026-08-22
 

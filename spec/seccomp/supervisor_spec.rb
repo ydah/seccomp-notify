@@ -17,6 +17,7 @@ RSpec.describe Seccomp::Notify::Supervisor do
     supervisor = described_class.allocate
     supervisor.instance_variable_set(:@target_pid, 123)
     supervisor.instance_variable_set(:@target_child, true)
+    supervisor.instance_variable_set(:@state_mutex, Mutex.new)
     supervisor.instance_variable_set(:@stop, false)
     allow(Process).to receive(:waitpid2).and_raise(Errno::ECHILD)
     expect(Process).not_to receive(:kill)
