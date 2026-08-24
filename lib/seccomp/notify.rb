@@ -71,8 +71,8 @@ module Seccomp
           keep_health_reader(health_reader)
           listener_fd = Filter.install!(program, flags: install_flags, raw: true)
           FdPassing.send_fd(child_socket, listener_fd)
+          keep_transfer_socket(child_socket)
           listener = IO.for_fd(listener_fd, "r")
-          child_socket.close
           listener.close
           target.call
           exit! 0
@@ -122,9 +122,9 @@ module Seccomp
         keep_health_reader(health_reader)
         listener_fd = Filter.install!(program, flags: install_flags, raw: true)
         FdPassing.send_fd(parent_socket, listener_fd)
+        keep_transfer_socket(parent_socket)
         listener = IO.for_fd(listener_fd, "r")
         listener.close
-        parent_socket.close
         Process.detach(supervisor_pid)
         supervisor_pid
       rescue StandardError
@@ -191,6 +191,11 @@ module Seccomp
         reader.close_on_exec = false
         ENV["SECCOMP_NOTIFY_HEALTH_FD"] = reader.fileno.to_s
         @supervisor_health_reader = reader
+      end
+
+      def keep_transfer_socket(socket)
+        socket.close_on_exec = false
+        @listener_transfer_socket = socket
       end
 
       def supervisor_health_reader

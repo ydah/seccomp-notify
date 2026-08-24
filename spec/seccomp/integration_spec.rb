@@ -183,11 +183,12 @@ RSpec.describe "seccomp user notification", linux: true do
     reader, writer = IO.pipe
     supervisor = Seccomp::Notify.spawn(Seccomp::Notify::Policy.new { notify :sendmsg }) do
       reader.close
-      socket = UDPSocket.new
-      socket.sendmsg("x", 0, Socket.sockaddr_in(53, "192.0.2.1"))
-      writer.write("sent")
-    rescue Errno::EACCES
-      writer.write("denied")
+      Array.new(16) { UDPSocket.new }.each do |socket|
+        socket.sendmsg("x", 0, Socket.sockaddr_in(53, "192.0.2.1"))
+        writer.write("sent\n")
+      rescue Errno::EACCES
+        writer.write("denied\n")
+      end
     ensure
       writer.close
     end
@@ -195,7 +196,7 @@ RSpec.describe "seccomp user notification", linux: true do
     supervisor.on(:sendmsg) { |request| request.error!(Errno::EACCES) }
 
     expect(Timeout.timeout(2) { supervisor.run }).to be_success
-    expect(reader.read).to eq("denied")
+    expect(reader.readlines).to eq(["denied\n"] * 16)
   ensure
     reader&.close
   end
