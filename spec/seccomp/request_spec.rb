@@ -31,6 +31,15 @@ RSpec.describe Seccomp::Notify::Request do
     expect { request.error!(Object) }.to raise_error(ArgumentError)
   end
 
+  it "rejects invalid successful return values before issuing ioctl" do
+    request = described_class.allocate
+    request.instance_variable_set(:@responded, false)
+
+    [-1, -4095, "0", -(1 << 63) - 1, 1 << 63].each do |value|
+      expect { request.allow!(value) }.to raise_error(ArgumentError)
+    end
+  end
+
   it "rejects unavailable continuation and invalid ADDFD options before ioctl" do
     request = described_class.allocate
     request.instance_variable_set(:@responded, false)

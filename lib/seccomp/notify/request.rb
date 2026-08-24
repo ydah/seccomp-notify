@@ -79,6 +79,10 @@ module Seccomp
       # Emulates a successful syscall return.
       # @return [void]
       def allow!(value = 0)
+        unless value.is_a?(Integer) && (-(1 << 63)...(1 << 63)).cover?(value) && !(-Constants::MAX_ERRNO..-1).cover?(value)
+          raise ArgumentError, "value must be a signed 64-bit integer outside the errno range"
+        end
+
         respond!(value:, error: 0, flags: 0)
       end
 
